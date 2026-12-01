@@ -7,9 +7,54 @@ Two add-ins for **Autodesk Fusion** that work with any project, need no programm
 
 Optional extras: command-line tools (`kicad-fusion-sync`, `fusion-parts`) and two Claude skills, so an AI assistant can drive the same tools, for example to tidy and categorise your parts library. Nothing depends on them.
 
+## Requirements
+
+Everything is Python standard library: there is nothing to `pip install`. The add-ins run inside Fusion's own Python; the command-line tools and the installer use the system's Python 3.
+
+| Dependency | Needed for | Required? |
+|---|---|---|
+| [Autodesk Fusion](https://www.autodesk.com/products/fusion-360) (personal or paid licence, signed in) | both add-ins | yes |
+| Python 3.9 or newer | `install.py`, the `fusion-parts` / `kicad-fusion-sync` commands | yes (macOS: comes with the Command Line Tools) |
+| [KiCad](https://www.kicad.org/download/) 10 or newer (`kicad-cli`) | KiCad ↔ Fusion sync | only for the sync |
+| Google Chrome, Chromium, Brave or Edge | automatic GrabCAD / TraceParts downloads (a dedicated window with its own profile) | optional: without it, the download opens in your normal browser and you click Download yourself |
+| Free GrabCAD / TraceParts accounts | downloading from those sites (sign in once in the download window) | only for those sites |
+| Git | cloning the repository (or use **Download ZIP**) | optional |
+| Node.js 18 or newer | the panel's JavaScript test (`node tests/parts/panel.test.js`) | development only |
+| Claude Code or Codex | the optional AI-assistant skills | optional |
+
+Internet access is needed to download parts (EasyEDA/LCSC, GrabCAD, TraceParts) and for Fusion's cloud features.
+
+macOS, with [Homebrew](https://brew.sh):
+
+```sh
+xcode-select --install                 # Python 3 and Git (Command Line Tools); skip if already installed
+brew install --cask autodesk-fusion    # Fusion (or download it from autodesk.com)
+brew install --cask kicad              # KiCad 10+, only for the PCB sync
+brew install --cask google-chrome      # optional: automatic GrabCAD/TraceParts downloads
+brew install node                      # development only: the panel test
+```
+
+Check what is found:
+
+```sh
+python3 --version                                       # 3.9 or newer
+/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli version
+```
+
+Windows (Parts Library only; the KiCad sync is macOS-only for now), with winget:
+
+```powershell
+winget install Python.Python.3.12
+winget install Google.Chrome      # optional
+winget install Git.Git            # optional
+winget install OpenJS.NodeJS.LTS  # development only
+```
+
+Install Fusion from autodesk.com.
+
 ## Install (macOS)
 
-You need Fusion, and KiCad 10 or newer for the PCB sync. Python 3 comes with macOS's developer tools; if a window asks to install them, accept.
+The requirements above, then:
 
 1. Download this repository (green **Code** button → **Download ZIP**, or `git clone`) and put the folder somewhere permanent, for example `Documents/fusion-toolkit`. The add-ins run from this folder.
 2. Double-click **`Install.command`**. If macOS says it can't be opened, right-click it → **Open** → **Open**.
@@ -28,8 +73,8 @@ Open **Utilities → Add-Ins → Parts Library**.
   - a **GrabCAD** or **TraceParts** link: a browser window opens and the download is clicked for you. The first time, sign in under **Settings and sign-in**; the sign-in is remembered. If the site asks you to pick a format or accept something, do it in that window; the panel waits for the file;
   - a direct link to a `.step`/`.zip` file, `latest` (newest CAD file in your Downloads), or use **Choose file…**.
 - **Insert into current design** (on by default) puts the part at the origin and opens the Move tool so you can drag it into place.
-- **Also save to Fusion cloud** stores it as a Fusion design in a cloud project (default *Parts Library*), so it can be inserted by reference and shared with your team.
-- The **Library** list has search, **Insert**, **Open** (as its own design), **Show file**, **Save to cloud** and **Remove** (moves the part to a `.trash` folder).
+- **Also save to Fusion cloud** stores it as a Fusion design in the cloud (by default in the current design's project, in a *Parts Library* folder; or an existing project picked in Settings), so it can be inserted by reference and shared with your team.
+- The **Library** list has search, a preview picture of each part (rendered from its own 3D model when it is added; **Settings → Make missing previews** for older parts), **Insert**, **Open** (as its own design), **Show file**, **Save to cloud** and **Remove** (moves the part to a `.trash` folder).
 
 The library is a normal folder (default `Documents/Fusion Parts Library`, change it in Settings): one folder per part with the model, a `part.json` and any datasheets, plus an `index.csv` you can open in a spreadsheet. Put it in iCloud/Dropbox/git to share it.
 
@@ -73,6 +118,8 @@ tests/                      automated tests (python3 -m unittest discover -s tes
 Everything is Python standard library: no `pip install`. Both bridges listen only on `127.0.0.1` and refuse requests from web pages.
 
 ## Development
+
+No packages to install (see [Requirements](#requirements); Node.js only for the panel test):
 
 ```sh
 python3 -m unittest discover -s tests -t .

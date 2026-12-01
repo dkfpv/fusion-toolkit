@@ -31,6 +31,14 @@ In the dedicated window the add-in also handles these for you:
 
 Respect each site's terms: models from GrabCAD/TraceParts are for your own use and usually can't be redistributed, so think before committing a library full of them to a public repository.
 
+## Previews
+
+Each part gets a `preview.png` in its folder, shown on the right of the library list. It is rendered from the part's own model, not taken from a website: Fusion opens the model in a temporary design (closed again without saving), its faces are turned into triangles with their colours, and a small renderer in `fusion_parts/preview.py` draws an isometric view like Fusion's home view. This happens right after a part is added (also from `fusion-parts add` while the add-in runs); for parts added earlier or without Fusion, use **Settings → Make missing previews**. STL parts are rendered straight from the file, without Fusion.
+
+## Fusion cloud
+
+**Also save to Fusion cloud** (or **Save to cloud** on a part) saves the part as its own Fusion design, one folder per category, and **Insert** then places it by reference. Where it goes is set under **Settings → Fusion cloud project**: *Current design's project* (default) puts it in the project of the design you are working in, in a *Parts Library* folder; or pick one of the hub's existing projects from the list. Projects are never created automatically, so a typo cannot make a new one.
+
 ## Project libraries
 
 Each Fusion cloud project can have its own library folder; everything else uses the **shared library** (the folder under *Settings and sign-in*, default `Documents/Fusion Parts Library`).
@@ -57,7 +65,7 @@ Fusion Parts Library/
 
 `part.json` fields: `id`, `name`, `category`, `manufacturer`, `mpn`, `package`, `description`, `supplier`, `supplier_url`, `datasheet`, `tags`, `source`, `model`, `model_sha256`, `size_mm` (approximate bounding box), `files`, `added_at`, and `fusion_cloud` once saved to the cloud. You can edit these files by hand; run `fusion-parts reindex` afterwards to refresh `index.csv`.
 
-Settings live in `~/.fusion-toolkit/config.json` (`library_path`, `cloud_project`, `browser_mode`, `download_timeout_s`). `FUSION_PARTS_LIBRARY=/path` overrides the library folder for one session.
+Settings live in `~/.fusion-toolkit/config.json` (`library_path`, `cloud_project` (empty = the current design's project), `browser_mode`, `download_timeout_s`, `project_libraries`). `FUSION_PARTS_LIBRARY=/path` overrides the library folder for one session.
 
 ## Inserting into Fusion
 
