@@ -853,6 +853,22 @@ def _update_board_outline(payload):
         raise
 
 
+def _placement_handle(occ, container, linked, ref):
+    """The occurrence to move so that `occ` moves. A STEP import puts each footprint's bodies in an
+    occurrence that is Ground to Parent; Fusion drops a pose set on it at the next recompute or
+    position capture, so move its nearest free ancestor instead."""
+    handle = occ
+    while getattr(handle, 'isGroundToParent', False):
+        parent = getattr(handle, 'assemblyContext', None)
+        if parent is None or parent.fullPathName == container.fullPathName or any(
+                other.fullPathName.startswith(parent.fullPathName + '+') and other.fullPathName != occ.fullPathName
+                for other in linked):
+            raise ValueError(ref + ' is fixed to a component shared with other parts (Ground to Parent). '
+                             'Turn off Ground to Parent on its footprint in Fusion, then receive again.')
+        handle = parent
+    return handle
+
+
 def _apply_placements(payload):
     if _ui.activeCommand != 'SelectCommand':
         raise ValueError('Finish the current Fusion command before receiving changes')
@@ -882,7 +898,8 @@ def _apply_placements(payload):
             before = marker.centerSketchPoint.geometry.copy()
             target = adsk.core.Point3D.create(change['kx_mm']/10,-change['ky_mm']/10,before.z)
             planned.append(('marker',marker,before,target)); continue
-        if o.isGrounded: raise ValueError(change['ref']+' is grounded; unground it before receiving changes')
+        handle = _placement_handle(o, container, by_id.values(), change['ref'])
+        if o.isGrounded or handle.isGrounded: raise ValueError(change['ref']+' is grounded; unground it before receiving changes')
         before = o.transform2.copy()
         local = _multiply(inverse,before)
         current = _matrix_to_kicad_pose(local)
@@ -891,19 +908,32 @@ def _apply_placements(payload):
         rotation.setToRotation(delta,adsk.core.Vector3D.create(0,0,1),adsk.core.Point3D.create(0,0,0))
         target = _multiply(rotation,local)
         target.setCell(0,3,change['kx_mm']/10); target.setCell(1,3,-change['ky_mm']/10)
-        planned.append(('occ',o,before,_multiply(container.transform2,target)))
+        target = _multiply(container.transform2,target)
+        if handle is not o:
+            # Move the parent by the same world-space change; the linked body follows it.
+            inverse_before = before.copy(); inverse_before.invert()
+            handle_before = handle.transform2.copy()
+            planned.append(('occ',handle,handle_before,_multiply(_multiply(target,inverse_before),handle_before)))
+        else:
+            planned.append(('occ',o,before,target))
+    def verify(reason):
+        # Joints can reject/move an occurrence or its neighbors.
+        actual = {o['kicad_uuid']:o for o in _extract_pcb_state(payload)['occurrences'] if o.get('kicad_uuid')}
+        for change in payload['changes']:
+            a = actual.get(change['uuid'])
+            if not a or math.hypot(a['kx_mm']-change['kx_mm'],a['ky_mm']-change['ky_mm']) > .01 or abs(_core().model.angle(a['yaw_deg']-change['yaw_deg'])) > .2:
+                raise RuntimeError(reason+': '+change['ref'])
     applied = []
     try:
         for kind,obj,before,target in planned:
             applied.append((kind,obj,before))
             if kind == 'occ': obj.transform2 = target
             else: obj.centerSketchPoint.move(obj.centerSketchPoint.geometry.vectorTo(target))
-        # Verify actual transforms: joints can reject/move an occurrence or its neighbors.
-        actual = {o['kicad_uuid']:o for o in _extract_pcb_state(payload)['occurrences'] if o.get('kicad_uuid')}
-        for change in payload['changes']:
-            a = actual.get(change['uuid'])
-            if not a or math.hypot(a['kx_mm']-change['kx_mm'],a['ky_mm']-change['ky_mm']) > .01 or abs(_core().model.angle(a['yaw_deg']-change['yaw_deg'])) > .2:
-                raise RuntimeError('Fusion constraints prevented the requested placement: '+change['ref'])
+        verify('Fusion constraints prevented the requested placement')
+        # Capture the received positions. Left pending, Fusion drops them at the next Move or
+        # recompute and the part snaps back to where it was before the receive.
+        _capture_pending_positions(design)
+        verify('Capturing the position in Fusion moved the part; receive rolled back')
         return dict(ok=True,updated_count=len(applied))
     except Exception:
         for kind,obj,before in reversed(applied):

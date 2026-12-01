@@ -48,6 +48,7 @@ class Occurrence:
     def __init__(self,parent,name,transform=None):
         self.nativeObject=None;self.parent=parent;self.name=name;self.fullPathName=name;self.attributes=Attributes()
         self.transform2=transform or Matrix();self.childOccurrences=Items();self.isGrounded=False;self.isLightBulbOn=True
+        self.isGroundToParent=False;self.assemblyContext=None
         self.component=types.SimpleNamespace(name=name,bRepBodies=Items(),sketches=Items())
     def deleteMe(self): self.parent.remove(self)
 
@@ -180,18 +181,65 @@ class AdapterTests(unittest.TestCase):
         self.design.snapshots=Mock(hasPendingSnapshot=False)
         self.a._capture_pending_positions(self.design)
         self.design.snapshots.add.assert_not_called()
-    def test_placement_receive_does_not_snapshot_and_revert_pending_moves(self):
+    def _receive_setup(self):
         root=self.design.rootComponent
         container=Occurrence(root.occurrences,'Board_PCBA');root.occurrences.append(container)
         container.attributes.add('Legacy','kicad_board_name','Board')
         part=Occurrence(container.childOccurrences,'C2');container.childOccurrences.append(part)
         part.component.bRepBodies=Items([object()]);part.attributes.add('Legacy','kicad_uuid','c2')
-        self.design.snapshots=Mock(hasPendingSnapshot=True)
-        self.design.snapshots.add.side_effect=lambda:part.transform2.setCell(0,3,1)
+        part.transform2.setCell(0,3,.5)
         self.a._extract_pcb_state=lambda payload:{'occurrences':[dict(kicad_uuid='c2',kx_mm=part.transform2.getCell(0,3)*10,ky_mm=0,yaw_deg=0)]}
+        return part
+    def test_received_placement_is_captured_after_it_is_applied(self):
+        # Live Fusion: an uncaptured position is dropped by the next Move, so P3 snapped back.
+        part=self._receive_setup()
+        seen=[]
+        self.design.snapshots=Mock(hasPendingSnapshot=True)
+        self.design.snapshots.add.side_effect=lambda:seen.append(part.transform2.getCell(0,3))
         result=self.a._apply_placements(dict(board_name='Board',changes=[dict(uuid='c2',ref='C2',kx_mm=20,ky_mm=0,yaw_deg=0)]))
         self.assertTrue(result['ok']);self.assertEqual(part.transform2.getCell(0,3),2)
-        self.design.snapshots.add.assert_not_called()
+        self.assertEqual(seen,[2])  # captured once, with the received pose, never before applying
+    def test_receive_rolls_back_if_capturing_moves_the_part(self):
+        part=self._receive_setup()
+        self.design.snapshots=Mock(hasPendingSnapshot=True)
+        self.design.snapshots.add.side_effect=lambda:part.transform2.setCell(0,3,1)
+        with self.assertRaisesRegex(RuntimeError,'C2'):
+            self.a._apply_placements(dict(board_name='Board',changes=[dict(uuid='c2',ref='C2',kx_mm=20,ky_mm=0,yaw_deg=0)]))
+        self.assertEqual(part.transform2.getCell(0,3),.5)
+    def _imported_footprint(self, container, name, uuid):
+        # STEP import: footprint occurrence -> body occurrence that is Ground to Parent and carries the link.
+        outer=Occurrence(container.childOccurrences,name);outer.fullPathName='Board_PCBA:1+'+name
+        outer.assemblyContext=container;container.childOccurrences.append(outer)
+        inner=Occurrence(outer.childOccurrences,name+'_body');inner.fullPathName=outer.fullPathName+'+'+name+'_body'
+        inner.isGroundToParent=True;inner.assemblyContext=outer;outer.childOccurrences.append(inner)
+        inner.component.bRepBodies=Items([object()]);inner.attributes.add('Legacy','kicad_uuid',uuid)
+        return outer,inner
+    def test_receive_moves_the_parent_of_a_ground_to_parent_part(self):
+        # Live Fusion: a pose set on the Ground-to-Parent body occurrence is dropped on capture/recompute.
+        root=self.design.rootComponent
+        container=Occurrence(root.occurrences,'Board_PCBA');container.fullPathName='Board_PCBA:1';root.occurrences.append(container)
+        container.attributes.add('Legacy','kicad_board_name','Board')
+        outer,inner=self._imported_footprint(container,'P3','p3')
+        outer.transform2.setCell(0,3,.5);inner.transform2.setCell(0,3,.5)
+        self.a._extract_pcb_state=lambda payload:{'occurrences':[dict(kicad_uuid='p3',kx_mm=outer.transform2.getCell(0,3)*10,ky_mm=0,yaw_deg=0)]}
+        seen=[]
+        self.design.snapshots=Mock(hasPendingSnapshot=True)
+        self.design.snapshots.add.side_effect=lambda:seen.append(outer.transform2.getCell(0,3))
+        result=self.a._apply_placements(dict(board_name='Board',changes=[dict(uuid='p3',ref='P3',kx_mm=20,ky_mm=0,yaw_deg=0)]))
+        self.assertTrue(result['ok'])
+        self.assertEqual(outer.transform2.getCell(0,3),2);self.assertEqual(inner.transform2.getCell(0,3),.5)
+        self.assertEqual(seen,[2])
+    def test_receive_refuses_to_move_a_parent_shared_with_other_parts(self):
+        root=self.design.rootComponent
+        container=Occurrence(root.occurrences,'Board_PCBA');container.fullPathName='Board_PCBA:1';root.occurrences.append(container)
+        container.attributes.add('Legacy','kicad_board_name','Board')
+        outer,inner=self._imported_footprint(container,'P3','p3')
+        _,other=self._imported_footprint(container,'P1','p1')
+        outer.isGroundToParent=True  # climbing further would reach the board container
+        self.design.snapshots=Mock(hasPendingSnapshot=False)
+        with self.assertRaisesRegex(ValueError,'P3.*Ground to Parent'):
+            self.a._apply_placements(dict(board_name='Board',changes=[dict(uuid='p3',ref='P3',kx_mm=20,ky_mm=0,yaw_deg=0)]))
+        self.assertEqual(outer.transform2.getCell(0,3),0)
     def test_missing_geometry_does_not_guess_another_container(self):
         self.assertIsNone(self.a._find_pcb_container_occurrence(self.design.rootComponent,'Missing'))
     def test_board_layer_detection_separates_silkscreen_from_substrate(self):
