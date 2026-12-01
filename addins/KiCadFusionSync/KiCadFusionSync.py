@@ -302,10 +302,32 @@ def _matrix_to_kicad_pose(mat: adsk.core.Matrix3D) -> dict:
     }
 
 
-def _extract_face_loops_and_holes(body, body_transform=None, edge_circles=None):
-    """Outline of the PCB body's top face. Round holes count as outline only when KiCad has them as
-    Edge.Cuts circles: pin, via and NPTH holes are drills, and the body keeps them where they were cut
-    even after a received move, so matching them to footprint positions is not reliable."""
+def _is_drilled_slot(coedges, pt):
+    """True for an inner loop shaped like a drilled oval hole: two equal straight sides joined by
+    arcs of one radius around two centres (a stadium), as KiCad cuts for slotted pads."""
+    T=adsk.core.Curve3DTypes
+    kinds=[c.edge.geometry.curveType for c in coedges]
+    if any(k not in (T.Line3DCurveType,T.Arc3DCurveType) for k in kinds) or kinds.count(T.Line3DCurveType)!=2: return False
+    arcs=[adsk.core.Arc3D.cast(c.edge.geometry) for c in coedges if c.edge.geometry.curveType==T.Arc3DCurveType]
+    if not arcs or any(abs(a.radius-arcs[0].radius)>.001 for a in arcs): return False
+    centers=[]
+    for a in arcs:
+        c=pt(a.center)
+        if not any(math.dist(c,o)<.01 for o in centers): centers.append(c)
+    if len(centers)!=2: return False
+    axis=math.dist(*centers)
+    lines=[c.edge for c in coedges if c.edge.geometry.curveType==T.Line3DCurveType]
+    return all(abs(math.dist(pt(e.startVertex.geometry),pt(e.endVertex.geometry))-axis)<.01 for e in lines)
+
+
+def _extract_face_loops_and_holes(body, body_transform=None, kicad_edges=None):
+    """Outline of the PCB body's top face. Round holes and oval slots count as outline only when KiCad
+    has them on Edge.Cuts: pin, via and NPTH holes are drills, and the body keeps them where they were
+    cut even after a received move, so matching them to footprint positions is not reliable. Other
+    inner loops (a cutout drawn in Fusion) are always outline."""
+    kicad_edges=kicad_edges or []
+    edge_points=[e[k] for e in kicad_edges for k in ('start_mm','mid_mm','end_mm') if e.get(k)]
+    edge_points+=[q for e in kicad_edges for q in e.get('points_mm') or []]
     faces=[]
     for face in body.faces:
         if face.geometry.surfaceType != adsk.core.SurfaceTypes.PlaneSurfaceType: continue
@@ -333,7 +355,11 @@ def _extract_face_loops_and_holes(body, body_transform=None, edge_circles=None):
             center,diameter=circular
             holes.append(dict(x_mm=center[0],y_mm=center[1],drill_mm=diameter))
             if not any(math.hypot(center[0]-e['center_mm'][0],center[1]-e['center_mm'][1])<.02 and abs(diameter-2*e['radius_mm'])<.02
-                       for e in (edge_circles or []) if e.get('type')=='gr_circle'):
+                       for e in kicad_edges if e.get('type')=='gr_circle'):
+                continue
+        elif not loop.isOuter and _is_drilled_slot(coedges,pt):
+            corners=[pt(v.geometry) for c in coedges for v in (c.edge.startVertex,c.edge.endVertex)]
+            if not all(any(math.dist(q,e)<.02 for e in edge_points) for q in corners):
                 continue
         for ce in coedges:
             edge=ce.edge; geom=edge.geometry; kind=geom.curveType
@@ -512,12 +538,12 @@ def _extract_pcb_state(payload: dict) -> dict:
     pcb_outline = {"primitives": [], "holes": [], "bbox_mm": None}
     if pcb_body is not None:
         path = _get_active_pcb_info().get("pcb_file") or payload.get("pcb_file")
-        edge_circles = []
+        kicad_edges = []
         if path:
             try: saved = _core()._read_link(Path(path))["kicad"]
             except ValueError: saved = _core()._board_state(Path(path))
-            edge_circles = [e for e in saved.get("edges", []) if e.get("type") == "gr_circle"]
-        pcb_outline = _extract_face_loops_and_holes(pcb_body, pcb_body_mat, edge_circles)
+            kicad_edges = saved.get("edges", [])
+        pcb_outline = _extract_face_loops_and_holes(pcb_body, pcb_body_mat, kicad_edges)
 
     sketch_outline = None
     sketch_modified = False

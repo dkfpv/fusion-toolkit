@@ -126,6 +126,36 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual([(p['center_mm'],round(p['radius_mm'],3)) for p in circles],[([30.0,20.0],1.5)])
         self.assertEqual(len([p for p in res['primitives'] if p['type']=='gr_line']),4)
         self.assertEqual(len(res['holes']),2)
+    def test_board_body_outline_ignores_drilled_slots(self):
+        # Oval pad holes (USB-C shield tabs and the like) are cut into the body as stadium loops. They
+        # are drills too, unless KiCad has the same slot on Edge.Cuts. A cutout of any other shape
+        # drawn in Fusion still counts as outline.
+        c=sys.modules['adsk.core']; ns=types.SimpleNamespace
+        c.SurfaceTypes=ns(PlaneSurfaceType='plane'); c.Curve3DTypes=ns(Circle3DCurveType='circle',Line3DCurveType='line',Arc3DCurveType='arc')
+        c.Plane=ns(cast=lambda g:g); c.Circle3D=ns(cast=lambda g:g); c.Arc3D=ns(cast=lambda g:g)
+        class P:
+            def __init__(self,x,y): self.x,self.y=x,y
+            def copy(self): return P(self.x,self.y)
+        def line(a,b): return ns(edge=ns(geometry=ns(curveType='line'),startVertex=ns(geometry=P(*a)),endVertex=ns(geometry=P(*b))))
+        def arc(a,centre,b,r,mid):
+            ev=ns(getParameterExtents=lambda:(True,0,1),getPointAtParameter=lambda t:(True,P(*mid)))
+            return ns(edge=ns(geometry=ns(curveType='arc',center=P(*centre),radius=r),evaluator=ev,
+                              startVertex=ns(geometry=P(*a)),endVertex=ns(geometry=P(*b))))
+        def slot(x0,x1,y,r):
+            return ns(isOuter=False,coEdges=[line((x0,y+r),(x1,y+r)),arc((x1,y+r),(x1,y),(x1,y-r),r,(x1+r,y)),
+                                             line((x1,y-r),(x0,y-r)),arc((x0,y-r),(x0,y),(x0,y+r),r,(x0-r,y))])
+        outer=ns(isOuter=True,coEdges=[line((0,0),(5,0)),line((5,0),(5,-4)),line((5,-4),(0,-4)),line((0,-4),(0,0))])
+        cutout=ns(isOuter=False,coEdges=[line((1,-3),(1.5,-3)),line((1.5,-3),(1.5,-3.5)),line((1.5,-3.5),(1,-3.5)),line((1,-3.5),(1,-3))])
+        face=ns(geometry=ns(surfaceType='plane',normal=ns(z=1.0,copy=lambda:ns(z=1.0))),area=20,
+                loops=[outer,slot(2,2.2,-1,.05),slot(3.5,3.8,-3,.1),cutout])
+        # KiCad mm: the second slot runs (35,30)-(38,30), 2 mm wide, and is drawn on Edge.Cuts.
+        kicad=[dict(type='gr_line',start_mm=[35,29],end_mm=[38,29]),dict(type='gr_arc',start_mm=[38,29],mid_mm=[39,30],end_mm=[38,31]),
+               dict(type='gr_line',start_mm=[38,31],end_mm=[35,31]),dict(type='gr_arc',start_mm=[35,31],mid_mm=[34,30],end_mm=[35,29])]
+        res=self.a._extract_face_loops_and_holes(ns(faces=[face]),None,kicad)
+        lines=[p for p in res['primitives'] if p['type']=='gr_line']; arcs=[p for p in res['primitives'] if p['type']=='gr_arc']
+        self.assertEqual(len(lines),4+2+4)
+        self.assertEqual(sorted(tuple(a['mid_mm']) for a in arcs),[(34.0,30.0),(39.0,30.0)])
+        self.assertFalse(any(20<=q[0]<=22.5 and 9<=q[1]<=11 for p in res['primitives'] for q in p['points_mm']))
     def test_duplicate_import_rejected(self):
         self.a._import_board(self.payload)
         with self.assertRaisesRegex(ValueError,'already imported'):self.a._import_board(self.payload)
