@@ -114,14 +114,16 @@ Run `python3 install.py --skills` to also link the skills in [`skills/`](skills)
 ```
 addins/KiCadFusionSync/     Fusion add-in: KiCad sync panel and bridge (port 18766)
 addins/FusionPartsLibrary/  Fusion add-in: Parts Library panel and bridge (port 18768)
+addins/FusionToolkitDev/    optional developer helper: reload add-ins from the command line (port 18770)
 kicad_fusion_sync/          KiCad parsing, three-way diff, safe PCB writes, snapshots
 fusion_parts/               downloads (EasyEDA, browser, links), library folder, Fusion insert
+fusion_dev/                 `fusion-dev`: reload any add-in or relaunch Fusion after editing it
 bin/                        command-line entry points
 skills/                     optional Claude skills
 tests/                      automated tests (python3 -m unittest discover -s tests -t .)
 ```
 
-Everything is Python standard library: no `pip install`. Both bridges listen only on `127.0.0.1` and refuse requests from web pages.
+Everything is Python standard library: no `pip install`. The bridges listen only on `127.0.0.1` and refuse requests from web pages.
 
 ## Development
 
@@ -133,3 +135,33 @@ node tests/parts/panel.test.js
 ```
 
 Fusion-side code is tested against a small fake of the Fusion API; the real-Fusion checks are listed in [docs/testing.md](docs/testing.md).
+
+### Reloading add-ins after a change
+
+Fusion keeps add-ins loaded, so edits normally mean clicking Stop and Run in Scripts and Add-Ins. Install the
+developer helper once and do it from the terminal instead. It works for any add-in, not just these two:
+
+```sh
+python3 install.py --dev     # links the FusionToolkitDev add-in and the fusion-dev command
+fusion-dev relaunch          # once, so Fusion starts the helper (or Run it in Scripts and Add-Ins)
+```
+
+Then, after each edit:
+
+```sh
+fusion-dev reload                        # restart this repo's add-ins with the current code
+fusion-dev reload parts                  # or just one: parts, kicad
+fusion-dev reload MyAddIn                # any add-in Fusion lists, by name...
+fusion-dev reload ~/dev/MyAddIn          # ...or by folder (when two add-ins share a name)
+fusion-dev reload MyAddIn --package mylib  # also re-import code it loads from outside its folder
+fusion-dev status                        # Fusion, running add-ins, unsaved designs (--all: every add-in)
+fusion-dev relaunch                      # quit and reopen Fusion (needed after editing FusionToolkitDev.py)
+```
+
+`reload` stops every copy of the add-in Fusion runs, forgets the modules loaded from its folder (and any
+`--package`), starts it again and waits until it is running. If Fusion isn't running it starts it. Python's and
+Fusion's own modules are never touched. An add-in that doesn't clean up in its `stop()` (buttons, servers,
+event handlers) can misbehave after a reload: that is a bug in the add-in.
+
+`relaunch` refuses while a design has unsaved changes; `--force` quits anyway, and Fusion asks whether to save
+each one: nothing is discarded without that answer. Add `--json` for scripts and AI assistants.

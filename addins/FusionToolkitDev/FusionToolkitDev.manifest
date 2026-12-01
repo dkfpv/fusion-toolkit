@@ -1,0 +1,13 @@
+{
+  "autodeskProduct": "Fusion360",
+  "type": "addin",
+  "id": "fusion-toolkit.dev-reload",
+  "author": "fusion-toolkit",
+  "description": {
+    "": "Developer helper: lets the `fusion-dev` command reload the fusion-toolkit add-ins after their code changes."
+  },
+  "version": "1.0.0",
+  "runOnStartup": true,
+  "supportedOS": "mac|windows",
+  "editEnabled": true
+}

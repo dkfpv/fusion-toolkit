@@ -46,8 +46,19 @@ class InstallTests(unittest.TestCase):
             self.assertTrue((addins / "FusionPartsLibrary").exists())
             self.assertFalse((addins / "KiCadFusionSync").exists())
 
+    def test_dev_helper_is_opt_in(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            self.run_install(home)
+            self.assertFalse((install.fusion_addins_dir(home) / "FusionToolkitDev").exists())
+            self.assertIn("fusion-dev reload", self.run_install(home, "--dev"))
+            self.assertTrue((install.fusion_addins_dir(home) / "FusionToolkitDev").is_symlink())
+            self.assertTrue((home / ".local/bin/fusion-dev").is_symlink())
+            self.run_install(home, "--uninstall")
+            self.assertFalse((home / ".local/bin/fusion-dev").exists())
+
     def test_linked_paths_exist(self):
-        for source, _ in install.plan(Path("/h"), sorted(install.TOOLS), True, True):
+        for source, _ in install.plan(Path("/h"), sorted(install.TOOLS), True, True, True):
             self.assertTrue(source.exists(), source)
 
 

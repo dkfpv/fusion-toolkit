@@ -4,6 +4,7 @@
     python3 install.py              # both add-ins + CLIs
     python3 install.py --only parts # just the Parts Library
     python3 install.py --skills     # also make the optional AI-assistant skills available
+    python3 install.py --dev        # also the developer helper: `fusion-dev reload` after editing the add-ins
     python3 install.py --uninstall
 
 The add-ins are linked to this folder, so keep it where it is (re-run after moving it).
@@ -23,6 +24,8 @@ TOOLS = {
     "kicad": {"addin": "KiCadFusionSync", "cli": "kicad-fusion-sync", "skill": "kicad-fusion-sync"},
     "parts": {"addin": "FusionPartsLibrary", "cli": "fusion-parts", "skill": "fusion-parts-library"},
 }
+# Developer helper (opt-in): reload the add-ins from the command line after editing them.
+DEV = {"addin": "FusionToolkitDev", "cli": "fusion-dev"}
 RETIRED = ("FusionMechSync", "LegacyMechAux")  # earlier add-ins that used the same ports
 
 
@@ -32,8 +35,11 @@ def fusion_addins_dir(home: Path) -> Path:
     return home / "Library/Application Support/Autodesk/Autodesk Fusion 360/API/AddIns"
 
 
-def plan(home: Path, only: list[str], skills: bool, codex: bool) -> list[tuple[Path, Path]]:
+def plan(home: Path, only: list[str], skills: bool, codex: bool, dev: bool = False) -> list[tuple[Path, Path]]:
     links = []
+    if dev:
+        links.append((REPO / "addins" / DEV["addin"], fusion_addins_dir(home) / DEV["addin"]))
+        links.append((REPO / "bin" / DEV["cli"], home / ".local/bin" / DEV["cli"]))
     for key in only:
         tool = TOOLS[key]
         links.append((REPO / "addins" / tool["addin"], fusion_addins_dir(home) / tool["addin"]))
@@ -85,10 +91,12 @@ def main(argv: list[str] | None = None, home: Path | None = None) -> int:
     ap.add_argument("--only", choices=sorted(TOOLS), action="append", help="install just one tool (repeatable)")
     ap.add_argument("--skills", action="store_true", help="link the optional skills into ~/.claude/skills")
     ap.add_argument("--codex", action="store_true", help="link the optional skills into ~/.codex/skills")
+    ap.add_argument("--dev", action="store_true", help="also install the developer helper (fusion-dev reload)")
     ap.add_argument("--uninstall", action="store_true")
     args = ap.parse_args(argv)
     home = home or Path.home()
-    links = plan(home, args.only or sorted(TOOLS), args.skills or args.uninstall, args.codex or args.uninstall)
+    links = plan(home, args.only or sorted(TOOLS), args.skills or args.uninstall, args.codex or args.uninstall,
+                 args.dev or args.uninstall)
     for line in (uninstall(links) if args.uninstall else install(home, links)):
         print(line)
     if args.uninstall:
@@ -103,6 +111,9 @@ def main(argv: list[str] | None = None, home: Path | None = None) -> int:
         print(f"\nTip: add {bin_dir} to your PATH to use the command-line tools from any terminal.")
     print("\nNext: restart Fusion (or open Utilities → Add-Ins → Scripts and Add-Ins, select each add-in, Run).\n"
           "You'll find 'Parts Library' and the 'KiCad: …' buttons in the Utilities → Add-Ins toolbar.")
+    if args.dev:
+        print("\nDeveloper helper: after the restart, `fusion-dev reload` restarts the add-ins with your edits "
+              "(`fusion-dev relaunch` restarts Fusion).")
     return 0
 
 
