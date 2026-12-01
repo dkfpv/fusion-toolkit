@@ -18,6 +18,9 @@ class Attributes(dict):
     def add(self, group, key, value):
         self[group, key] = value
 
+    def itemByName(self, group, key):
+        return types.SimpleNamespace(value=self[group, key]) if (group, key) in self else None
+
 
 class Component:
     def __init__(self, name="Imported"):
@@ -177,6 +180,52 @@ class FusionOpsTests(TempHome):
         cube_cm = ([0, 0, 0, 3.2, 1.45, 3.2], [0, 1, 0], (1, 1, 1))  # Fusion meshes are in cm
         self.assertEqual(self.ops.mesh_size_mm([cube_cm]), [32.0, 14.5, 32.0])
         self.assertIsNone(self.ops.mesh_size_mm([]))
+
+    def test_insert_stamps_where_the_part_came_from(self):
+        part = self.part(supplier="TraceParts", supplier_url="https://www.traceparts.com/en/product/x",
+                         source="https://www.traceparts.com/en/product/x?PartNumber=P70", datasheet="https://ds/x.pdf",
+                         manufacturer="HARWIN", folder="/lib/connectors/Relay")
+        self.ops.insert(self.app, None, part)
+        attrs = self.root.occurrences[0].component.attributes
+        for key, value in (("supplier", "TraceParts"), ("supplier_url", "https://www.traceparts.com/en/product/x"),
+                           ("source", "https://www.traceparts.com/en/product/x?PartNumber=P70"),
+                           ("datasheet", "https://ds/x.pdf"), ("manufacturer", "HARWIN"), ("name", "Relay"),
+                           ("library", "/lib"), ("id", "C1"), ("mpn", "HF46F")):
+            self.assertEqual(attrs["FusionParts", key], value, key)
+
+    def test_design_bom_counts_parts_and_keeps_provenance(self):
+        def comp(label, bodies=0, children=(), **attrs):
+            c = Component(label)
+            c.id = "comp-" + label
+            c.bRepBodies = Items([object()] * bodies)
+            c.children = list(children)
+            for k, v in attrs.items():
+                c.attributes.add("FusionParts", k, v)
+            return c
+
+        def occ(component):
+            return types.SimpleNamespace(component=component, childOccurrences=Items(
+                [occ(child) for child in component.children]))
+        # A library part made of two STEP sub-bodies, used twice; a McMaster screw; an assembly holding a
+        # third copy of the library part and a bracket of your own.
+        pin = comp("Pogo pin", children=[comp("body", 1), comp("tip", 1)], id="P70", supplier="TraceParts",
+                   supplier_url="https://tp/x", mpn="P70-2200045", name="P70-2200045")
+        screw = comp("91290A115", 1)
+        sub = comp("Sub assembly", children=[pin, comp("Bracket", 1)])
+        self.root.occurrences = Items([occ(pin), occ(pin), occ(screw), occ(sub)])
+        bom = self.ops.design_bom(self.app)
+        rows = {r["component"]: r for r in bom["rows"]}
+        self.assertEqual(set(rows), {"Pogo pin", "91290A115", "Bracket"}, "library internals and empty assemblies are not lines")
+        self.assertEqual(rows["Pogo pin"]["quantity"], 3)
+        self.assertEqual((rows["Pogo pin"]["supplier"], rows["Pogo pin"]["supplier_url"], rows["Pogo pin"]["from_library"]),
+                         ("TraceParts", "https://tp/x", True))
+        self.assertEqual((rows["91290A115"]["quantity"], rows["91290A115"]["from_library"]), (1, False))
+        # A library part opened as its own design is the root component: one line too.
+        self.root.attributes = Attributes()
+        self.root.attributes.add("FusionParts", "id", "C2040")
+        self.root.name, self.root.partNumber, self.root.description = "RP2040", "RP2040", "RP2040"
+        rows = {r["component"]: r for r in self.ops.design_bom(self.app)["rows"]}
+        self.assertEqual((rows["RP2040"]["quantity"], rows["RP2040"]["id"]), (1, "C2040"))
 
     def test_insert_errors(self):
         with self.assertRaisesRegex(FileNotFoundError, "missing"):

@@ -42,6 +42,7 @@ details.card summary{cursor:pointer;font-weight:600}details.card[open] summary{m
 #libpath{flex:1;align-self:center}
 .pathlink{color:#12659b;text-decoration:underline;font-size:13.5px;cursor:pointer;overflow-wrap:anywhere}
 .pathlink:hover{color:#0f5683}.pathlink:focus-visible{outline:2px solid #9cc3de;outline-offset:1px}
+.headbtns{display:flex;gap:6px;flex:none}
 #libcard{padding:10px 14px}#libcard .head{align-items:center}#libname{font-weight:600}#libmeta{overflow-wrap:anywhere;margin-top:2px}
 #setup{border-color:#9cc3de;background:#f3f8fc}#setup p{margin:4px 0 0}
 .tag.shared{border-color:#c9dcea;background:#eef5fb;color:#12659b}
@@ -60,7 +61,7 @@ details.card summary{cursor:pointer;font-weight:600}details.card[open] summary{m
 </div>
 
 <div class="card" id="libcard">
-  <div class="head"><span><span class="muted">Library </span><span id="libname"></span></span><button id="libChange" class="small">Change…</button></div>
+  <div class="head"><span><span class="muted">Library </span><span id="libname"></span></span><span class="headbtns"><button id="exportBom" class="small" title="Save this design's bill of materials as CSV, with where each part came from">Export BOM…</button><button id="libChange" class="small">Change…</button></span></div>
   <div id="libmeta" class="muted"><span id="libproject"></span><a id="libopen" class="pathlink" href="#" title="Show this library in Finder"></a></div>
 </div>
 
@@ -218,6 +219,7 @@ $('source').oninput=()=>{$('hint').textContent=describe($('source').value)||$('h
 $('addFile').onclick=()=>send('add_file',addPayload());
 $('search').oninput=renderList;$('catFilter').onchange=renderList;
 $('chooseLib').onclick=()=>send('choose_library');
+$('exportBom').onclick=()=>{status('Reading the design\u2019s components\u2026','running');send('bom')};
 $('makePreviews').onclick=()=>{status('Making previews…','running');send('make_previews')};
 $('libChange').onclick=()=>{changing=true;renderLibrary()};$('setupCancel').onclick=()=>{changing=false;renderLibrary()};
 $('useShared').onclick=()=>linkProject('shared');$('chooseFolder').onclick=()=>linkProject('choose');$('newLibrary').onclick=()=>linkProject('new');$('libpath').onclick=e=>{e&&e.preventDefault&&e.preventDefault();send('reveal_library',{library:state.shared_library||state.library})};

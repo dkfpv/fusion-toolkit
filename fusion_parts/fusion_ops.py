@@ -59,7 +59,13 @@ def _active_design(app: Any) -> Any:
     return design
 
 
+# What an inserted component carries, so a design's BOM can lead back to where each part came from.
+PROVENANCE_KEYS = ("id", "name", "mpn", "manufacturer", "supplier", "supplier_url", "source", "datasheet",
+                   "category", "library")
+
+
 def _stamp(component: Any, part: dict[str, Any]) -> None:
+    """Part number (MPN) and description for Fusion's own BOM, plus the part's provenance as attributes."""
     number = str(part.get("mpn") or part.get("id") or "")
     for setter, value in (("partNumber", number), ("description", part.get("name") or "")):
         if value:
@@ -67,12 +73,62 @@ def _stamp(component: Any, part: dict[str, Any]) -> None:
                 setattr(component, setter, value)
             except Exception:
                 pass
-    for key in ("id", "mpn", "manufacturer", "supplier", "category"):
-        if part.get(key):
+    values = dict(part)
+    if part.get("folder") and not part.get("library"):
+        values["library"] = os.path.dirname(os.path.dirname(str(part["folder"])))  # <library>/<category>/<part>
+    for key in PROVENANCE_KEYS:
+        if values.get(key):
             try:
-                component.attributes.add(ATTR_GROUP, key, str(part[key]))
+                component.attributes.add(ATTR_GROUP, key, str(values[key]))
             except Exception:
                 pass
+
+
+def _attribute(entity: Any, key: str) -> str:
+    try:
+        found = entity.attributes.itemByName(ATTR_GROUP, key)
+        return str(found.value) if found else ""
+    except Exception:
+        return ""
+
+
+def design_bom(app: Any) -> dict[str, Any]:
+    """The active design's parts, one row per component with its quantity and provenance.
+
+    A component inserted from the library is one line (its own sub-components are not listed). Other
+    components with geometry (McMaster-Carr or TraceParts inserts, your own parts) are listed with
+    from_library False; assemblies without geometry of their own are walked through."""
+    design = _active_design(app)
+    rows: dict[str, dict[str, Any]] = {}
+
+    def visit(occurrences: Any) -> None:
+        for i in range(occurrences.count):
+            occ = occurrences.item(i)
+            comp = occ.component
+            tagged = bool(_attribute(comp, "id"))
+            if tagged or comp.bRepBodies.count or getattr(comp, "meshBodies", None) and comp.meshBodies.count:
+                key = str(getattr(comp, "id", "") or comp.name)
+                row = rows.get(key)
+                if row is None:
+                    row = rows[key] = {"component": comp.name, "part_number": comp.partNumber or "",
+                                       "description": comp.description or "", "quantity": 0,
+                                       "from_library": tagged}
+                    for attr in PROVENANCE_KEYS:
+                        row[attr] = _attribute(comp, attr)
+                row["quantity"] += 1
+                if tagged:
+                    continue  # a library part is one BOM line; its internals are not separate parts
+            visit(occ.childOccurrences)
+
+    root = design.rootComponent
+    if _attribute(root, "id"):  # a library part opened as its own design (Open in the panel)
+        row = {"component": root.name, "part_number": root.partNumber or "", "description": root.description or "",
+               "quantity": 1, "from_library": True}
+        row.update({attr: _attribute(root, attr) for attr in PROVENANCE_KEYS})
+        rows["<root>"] = row
+    visit(root.occurrences)
+    doc = getattr(app, "activeDocument", None)
+    return {"ok": True, "design": getattr(doc, "name", "") or "", "rows": list(rows.values())}
 
 
 def _allow_components(design: Any) -> bool:

@@ -192,6 +192,25 @@ class CliTests(TempHome):
         self.assertEqual(out["settings"]["browser_mode"], "manual")
 
 
+class BomCliTests(TempHome):
+    def test_bom_csv_from_the_add_in(self):
+        rows = [{"component": "P70", "quantity": 2, "from_library": True, "name": "P70-2200045", "mpn": "P70-2200045",
+                 "supplier": "TraceParts", "supplier_url": "https://tp/x"},
+                {"component": "91290A115", "quantity": 4, "from_library": False}]
+        out_file = self.tmp / "bom.csv"
+        with patch.object(cli.bridge, "call", return_value={"ok": True, "design": "Robot", "rows": rows}):
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                self.assertEqual(cli.main(["bom", "--out", str(out_file)]), 0)
+            table = io.StringIO()
+            with redirect_stdout(table):
+                cli.main(["bom"])
+        lines = list(csv.DictReader(io.StringIO(out_file.read_text())))
+        self.assertEqual([(l["Quantity"], l["Source link"]) for l in lines], [("2", "https://tp/x"), ("4", "")])
+        self.assertIn("unknown source", table.getvalue())
+        self.assertIn("2 x P70-2200045", table.getvalue())
+
+
 class ProjectCliTests(TempHome):
     def run_cli(self, *argv):
         out = io.StringIO()

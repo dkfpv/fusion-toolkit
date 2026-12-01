@@ -81,7 +81,9 @@ The library is a normal folder (default `Documents/Fusion Parts Library`, change
 
 Each Fusion project can also have its own library: the first time you open the panel on a design from a project, choose **Use shared library**, **Choose folder…** or **New library…**. The panel then switches library when you switch projects, lists the shared parts too, and **Copy to project** brings one in.
 
-**User guide** (every button and setting, libraries, sign-in sites, troubleshooting, and how this compares with Fusion's own McMaster-Carr/TraceParts catalogues): [docs/parts-library.md](docs/parts-library.md).
+Every inserted part remembers where it came from (supplier, source link, MPN, datasheet), and **Export BOM…** saves the design's bill of materials with those sources, so you can go back to them to check or reorder.
+
+**User guide** (every button and setting, libraries, sign-in sites, the BOM, troubleshooting, and how this compares with Fusion's own McMaster-Carr/TraceParts catalogues): [docs/parts-library.md](docs/parts-library.md).
 
 ## Using the KiCad sync
 
@@ -100,6 +102,7 @@ New or deleted footprints and changed 3D models need **Geometry and recovery →
 fusion-parts add C2040 --category semiconductors --insert
 fusion-parts list usb
 fusion-parts edit C2040 --name "RP2040 MCU"
+fusion-parts bom --out bom.csv
 kicad-fusion-sync diff ~/boards/main/main.kicad_pcb
 kicad-fusion-sync push ~/boards/main/main.kicad_pcb --dry-run
 ```

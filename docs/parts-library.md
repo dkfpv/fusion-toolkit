@@ -2,13 +2,13 @@
 
 The Parts Library add-in keeps the 3D models you use (connectors, ICs, fasteners, modules, your own brackets) in a folder on your computer, with their manufacturer, MPN, size, source and a preview picture, and puts them into any Fusion design in one click. Parts come from LCSC/JLCPCB part numbers, GrabCAD, TraceParts, direct links or files you already have.
 
-Contents: [The panel](#the-panel) · [Libraries](#libraries-shared-and-per-project) · [Adding parts](#adding-parts) · [Sign-in sites](#downloading-from-sites-that-need-a-sign-in) · [Finding parts](#finding-parts) · [Part actions](#part-actions) · [Fusion cloud](#fusion-cloud) · [Previews](#previews) · [Settings](#settings) · [Library folder](#library-folder) · [Command line](#command-line) · [Compared with Fusion's own part sources](#compared-with-fusions-own-part-sources) · [Troubleshooting](#troubleshooting)
+Contents: [The panel](#the-panel) · [Libraries](#libraries-shared-and-per-project) · [Adding parts](#adding-parts) · [Sign-in sites](#downloading-from-sites-that-need-a-sign-in) · [Finding parts](#finding-parts) · [Part actions](#part-actions) · [Bill of materials](#bill-of-materials-where-every-part-came-from) · [Fusion cloud](#fusion-cloud) · [Previews](#previews) · [Settings](#settings) · [Library folder](#library-folder) · [Command line](#command-line) · [Compared with Fusion's own part sources](#compared-with-fusions-own-part-sources) · [Troubleshooting](#troubleshooting)
 
 ## The panel
 
 Open it from **Utilities → Add-Ins → Parts Library**. From top to bottom:
 
-1. **Library bar**: which library this design uses (*Shared library* or a project's library), the design's project, and the library folder as a link (click it to show the folder in Finder). **Change…** picks another library for this project.
+1. **Library bar**: which library this design uses (*Shared library* or a project's library), the design's project, and the library folder as a link (click it to show the folder in Finder). **Export BOM…** saves the design's bill of materials; **Change…** picks another library for this project.
 2. **Add a part**: paste a part number or link, or **Choose files…**; optional name and category; **Insert into current design** and **Also save to Fusion cloud**; a status line that shows progress, questions (sign in, captcha) and results.
 3. **Library**: search box, category filter, and the parts with their tags, size, preview and buttons.
 4. **Settings and sign-in** (folded): site sign-ins, the shared library folder, the Fusion cloud project, how GrabCAD/TraceParts downloads work, and **Make missing previews**.
@@ -88,6 +88,28 @@ Respect each site's terms: models from GrabCAD/TraceParts are for your own use a
 | **Save to cloud** | Saves the part as a Fusion design ([Fusion cloud](#fusion-cloud)); afterwards the part is tagged **cloud**. |
 | **Remove** | Click twice. Moves the part's folder to the library's `.trash` folder; nothing is deleted. |
 
+## Bill of materials: where every part came from
+
+Parts inserted from Fusion's own catalogues arrive as plain geometry: the design no longer knows which catalogue page, part number or supplier they came from. Parts inserted from the Parts Library carry that with them, so a BOM can lead back to the source.
+
+**On every inserted component** (as attributes in the group `FusionParts`, plus Fusion's own fields): the MPN as **Part Number** and the name as **Description** (both shown in Fusion's BOM), and the library part id, name, MPN, manufacturer, supplier, supplier page link, original source (LCSC number, GrabCAD/TraceParts page, download link or local file path), datasheet link, category and the library it came from. Moving or copying the component in Fusion keeps them.
+
+**Export BOM…** in the library bar (or `fusion-parts bom --out bom.csv`) saves a CSV of the active design:
+
+| Column | |
+|---|---|
+| Quantity | how many times the part is used (copies inserted separately count as one line) |
+| Name, Part number (MPN), Manufacturer, Package | from the part |
+| Supplier | LCSC, GrabCAD, TraceParts, *Local file*, *McMaster-Carr*, or *unknown source* |
+| Source link | the supplier's page for the part, to check or order it again |
+| Original source | exactly what it was added from (link or file path) |
+| Datasheet, Category | from the part |
+| Library part id, Fusion component | to find it in the library and in the design |
+
+Lines are sorted: library parts, then catalogue parts, then components of unknown origin, so the gaps are easy to see. Library parts are one line each, however many times or ways they were placed (a part inserted twice, or opened as the design itself). McMaster-Carr inserts are recognised by their part number (Fusion names the component after it) and get a link to their McMaster-Carr page. Other components with geometry, such as your own sketches and bodies or other catalogues' inserts, are listed as *unknown source*. For parts inserted before this was added, the missing details are taken from the library by their part id.
+
+`fusion-parts bom` without `--out` prints the same as a table; `--json` gives the rows.
+
 ## Fusion cloud
 
 **Also save to Fusion cloud** (or **Save to cloud** on a part) saves the part as its own Fusion design, one folder per category, and **Insert** then places it by reference, so every design uses the same cloud part and colleagues in the hub can use it too. Where it goes is set under **Settings → Fusion cloud project**:
@@ -146,6 +168,7 @@ fusion-parts projects                                       # project ↔ librar
 fusion-parts --project "Robot Arm" list                     # work in a project's library
 fusion-parts reindex                                        # after editing part.json by hand
 fusion-parts settings --cloud-project ""                    # "" = the current design's project
+fusion-parts bom --out bom.csv                              # BOM of the active design, with sources
 ```
 
 ## Compared with Fusion's own part sources
@@ -154,6 +177,7 @@ Fusion already offers ready-made parts: McMaster-Carr components (**Insert → I
 
 | | Fusion's own sources | Parts Library |
 |---|---|---|
+| **Traceability in the BOM** | Inserted parts are plain geometry: the catalogue page, part number and supplier are not kept | Every inserted component carries its supplier, source link, MPN, manufacturer and datasheet; **Export BOM…** lists them with quantities, so you can go back to the source to check or reorder. McMaster-Carr inserts are recognised and linked too. |
 | **Electronics parts by LCSC/JLCPCB number** | Not available | `C2040` brings the model plus manufacturer, MPN, package and datasheet; the numbers match what JLCPCB assembles from your KiCad BOM. |
 | **GrabCAD community models** | Not built in: download, unzip and import by hand | Paste the link; the download, unzip and import are done for you. |
 | **Files you already have** | Upload or import each one, as a new cloud design or into the current design | **Choose files…**: many at once, kept with metadata and a preview, inserted again in one click. |
@@ -163,7 +187,6 @@ Fusion already offers ready-made parts: McMaster-Carr components (**Insert → I
 | **Duplicates** | Not detected | The same model is never stored twice, even from different sources. |
 | **Personal licence** | Every saved design counts towards the 10 editable documents | Local parts don't count; only parts you save to the cloud do. |
 | **Automation** | Fusion API only | `fusion-parts` command line and Claude/Codex skills: bulk imports, tidying, scripted BOM-driven libraries. |
-| **BOM data** | Depends on the source | Each inserted component gets the MPN as part number, plus manufacturer/supplier attributes. |
 
 Where Fusion's own sources are the better choice: McMaster-Carr and the built-in catalogues are curated, configurable (sizes and options) and integrated with Fusion's cloud, and Fusion-native designs carry joints and parameters that a STEP import does not. Use the Parts Library for everything those catalogues don't have (electronics by LCSC number, community models, vendor STEP files you collect) and to keep the parts of a project together.
 

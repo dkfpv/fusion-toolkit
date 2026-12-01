@@ -20,6 +20,15 @@ class FakeHost:
         return self.project
 
     preview_error = None
+    bom_rows = ()
+    save_path = None
+
+    def design_bom(self):
+        return {"ok": True, "design": "Robot Arm v3*", "rows": [dict(r) for r in self.bom_rows]}
+
+    def pick_save_file(self, name):
+        self.save_name = name
+        return self.save_path
 
     def make_preview(self, part):
         if self.preview_error:
@@ -159,6 +168,57 @@ class ServiceTests(TempHome):
     def test_settings(self):
         self.svc.handle("settings", {"cloud_project": "Shared Parts", "browser_mode": "manual", "bogus": 1})
         self.assertEqual(self.svc.state()["settings"], {"cloud_project": "Shared Parts", "browser_mode": "manual"})
+
+
+class BomTests(TempHome):
+    def setUp(self):
+        super().setUp()
+        self.host = FakeHost()
+        self.svc = service.Service(self.host)
+        # Inserted before provenance was stamped: the component only knows its id and MPN.
+        Library().add_file(self.write("Pogo.step", STEP), category="connectors", part_id="P70-2200045",
+                           meta={"name": "P70-2200045", "mpn": "P70-2200045", "manufacturer": "HARWIN",
+                                 "supplier": "TraceParts", "supplier_url": "https://www.traceparts.com/en/product/pogo"},
+                           source="https://www.traceparts.com/en/product/pogo?PartNumber=P70-2200045")
+        self.host.bom_rows = [
+            {"component": "P70-2200045", "part_number": "P70-2200045", "quantity": 3, "from_library": True,
+             "id": "P70-2200045", "mpn": "P70-2200045"},
+            {"component": "91290A115", "part_number": "91290A115", "description": "", "quantity": 4, "from_library": False},
+            {"component": "1", "part_number": "1", "description": "PART--DESC", "quantity": 1, "from_library": False},
+            # The same part inserted again later is a new Fusion component: still the same BOM line.
+            {"component": "P70-2200045 (1)", "part_number": "P70-2200045", "quantity": 2, "from_library": True,
+             "id": "P70-2200045"},
+            # A file of your own: no MPN, so the id is the Fusion part number; no supplier.
+            {"component": "Bracket", "part_number": "BRACKET", "quantity": 1, "from_library": True, "id": "BRACKET",
+             "name": "Bracket", "source": "/Users/me/Downloads/bracket.step"},
+        ]
+
+    def test_bom_is_saved_as_csv_with_sources(self):
+        import csv as csv_module
+        self.host.save_path = str(self.tmp / "bom.csv")
+        res = self.svc.handle("bom")
+        self.assertEqual(self.host.save_name, "Robot Arm v3 BOM.csv")
+        self.assertIn("4 lines (2 from the Parts Library, 1 from McMaster-Carr, 1 of unknown source)", res["message"])
+        rows = list(csv_module.DictReader(open(self.host.save_path, encoding="utf-8")))
+        bracket, pogo, screw, other = rows
+        self.assertEqual((pogo["Quantity"], pogo["Name"], pogo["Supplier"], pogo["Manufacturer"]),
+                         ("5", "P70-2200045", "TraceParts", "HARWIN"))
+        self.assertEqual((bracket["Supplier"], bracket["Part number (MPN)"], bracket["Library part id"]),
+                         ("Local file", "", "BRACKET"))
+        self.assertEqual(other["Name"], "1", "the component's name, not its placeholder description")
+        self.assertEqual(pogo["Source link"], "https://www.traceparts.com/en/product/pogo", "filled in from the library")
+        self.assertEqual(pogo["Original source"], "https://www.traceparts.com/en/product/pogo?PartNumber=P70-2200045")
+        self.assertEqual((screw["Quantity"], screw["Supplier"], screw["Part number (MPN)"], screw["Source link"]),
+                         ("4", "McMaster-Carr", "91290A115", "https://www.mcmaster.com/91290A115/"))
+        self.assertEqual((other["Fusion component"], other["Supplier"]), ("1", service.UNKNOWN_SOURCE))
+
+    def test_bom_rows_for_the_command_line_and_cancel(self):
+        res = self.svc.handle("bom", {"format": "rows"})
+        self.assertEqual(res["design"], "Robot Arm v3")
+        self.assertEqual(res["rows"][0]["supplier"], "TraceParts")
+        self.assertEqual(self.svc.handle("bom")["message"], "Cancelled.")
+        self.host.bom_rows = ()
+        self.assertEqual(self.svc.handle("bom")["message"], "This design has no components yet.")
 
 
 class PreviewTests(TempHome):

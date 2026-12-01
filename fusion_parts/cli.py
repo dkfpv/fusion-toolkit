@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 from typing import Any
 
 from . import __version__, bridge, browser, config, step_info
@@ -67,6 +68,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--browser-mode", choices=["auto", "manual"])
     sub.add_parser("status", help="check the library and the Fusion add-in")
     sub.add_parser("projects", help="Fusion projects linked to a library on this computer")
+    bom = sub.add_parser("bom", help="bill of materials of the active Fusion design, with where each part came from")
+    bom.add_argument("--out", help="write it as CSV to this file (default: print a table)")
 
     args = ap.parse_args(argv)
     if args.project and args.library:
@@ -116,6 +119,20 @@ def main(argv: list[str] | None = None) -> int:
             result = dict(step_info.inspect(args.file), sha256=step_info.sha256_file(args.file))
         elif args.cmd == "reindex":
             result = {"ok": True, "remeasured": lib.remeasure(), "index": str(lib.write_index())}
+        elif args.cmd == "bom":
+            from .service import bom_csv
+            result = bridge.call("bom", {"format": "rows"})
+            if result.get("ok") and args.out:
+                Path(args.out).expanduser().write_text(bom_csv(result["rows"]), encoding="utf-8")
+                result = {"ok": True, "design": result.get("design"), "lines": len(result["rows"]),
+                          "path": str(Path(args.out).expanduser())}
+            elif result.get("ok") and not args.json:
+                print(f"BOM of {result.get('design')}:")
+                for r in result["rows"]:
+                    source = r.get("supplier_url") or r.get("source") or ("" if r.get("from_library") else "unknown source")
+                    print(f"{r['quantity']:>4} x {str(r.get('name') or r.get('component'))[:36]:<36} "
+                          f"{str(r.get('mpn') or '')[:20]:<20} {str(r.get('supplier') or '')[:12]:<12} {source}")
+                return 0
         elif args.cmd == "projects":
             links = config.load().get("project_libraries") or {}
             result = {"ok": True, "shared_library": str(Library().root),

@@ -12,6 +12,8 @@ The add-in supplies a small ``host`` object:
     host.reveal(path)        -> show a file/folder in Finder/Explorer
     host.active_project()    -> {"id", "name"} of the active design's Fusion project, or None (main thread)
     host.make_preview(part)  -> render preview.png from the part's model (main thread; optional)
+    host.design_bom()        -> {"design", "rows": [...]} of the active design (main thread)
+    host.pick_save_file(name)-> path to save to, or None (main thread)
 
 Libraries: the *shared* library is the folder in settings. A Fusion project can be linked (per computer)
 to its own folder; while a design from that project is active, new parts go there and the panel lists
@@ -19,6 +21,9 @@ the project's parts followed by the shared ones, which can be copied into the pr
 """
 from __future__ import annotations
 
+import csv
+import io
+import re
 import threading
 import time
 import traceback
@@ -30,9 +35,69 @@ from .catalog import Library
 
 PANEL_ACTIONS = {"state", "add", "add_file", "insert", "open", "cloud", "reveal", "reveal_library", "remove",
                  "edit", "login", "settings", "choose_library", "project_library", "copy_to_project",
-                 "preview", "make_previews"}
+                 "preview", "make_previews", "bom"}
 PART_FIELDS = ("id", "name", "category", "manufacturer", "mpn", "package", "supplier", "source", "size_mm",
                "model", "fusion_cloud", "folder", "model_sha256", "preview_path")
+
+
+BOM_COLUMNS = (("Quantity", "quantity"), ("Name", "name"), ("Part number (MPN)", "mpn"),
+               ("Manufacturer", "manufacturer"), ("Package", "package"), ("Supplier", "supplier"),
+               ("Source link", "link"), ("Original source", "source"), ("Datasheet", "datasheet"),
+               ("Category", "category"), ("Library part id", "id"), ("Fusion component", "component"))
+UNKNOWN_SOURCE = "unknown source (not from the Parts Library)"
+# McMaster-Carr part numbers (e.g. 91290A115, 95462A520): Fusion's McMaster-Carr insert names the
+# component after them, so such lines can still lead back to the catalogue page.
+_MCMASTER = re.compile(r"^\d{4,5}[A-Z]\d{1,5}$")
+
+
+def recognise_catalogue(row: dict[str, Any]) -> dict[str, Any]:
+    """Fill supplier and link for components inserted from a catalogue Fusion knows (McMaster-Carr)."""
+    if row.get("from_library") or row.get("supplier"):
+        return row
+    number = next((str(v).strip() for v in (row.get("part_number"), row.get("component"))
+                   if v and _MCMASTER.match(str(v).strip())), "")
+    if number:
+        row.update(supplier="McMaster-Carr", mpn=number, supplier_url=f"https://www.mcmaster.com/{number}/")
+    return row
+
+
+def merge_bom_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One line per library part: every Insert makes a new Fusion component, so the same part placed
+    twice (or opened as the design itself) appears under several components; add their quantities."""
+    merged: dict[Any, dict[str, Any]] = {}
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        key = (row.get("library") or "", row.get("id")) if row.get("from_library") and row.get("id") else None
+        if key and key in merged:
+            merged[key]["quantity"] = merged[key].get("quantity", 0) + row.get("quantity", 0)
+            continue
+        row = dict(row)
+        if key:
+            merged[key] = row
+        out.append(row)
+    return out
+
+
+def bom_csv(rows: list[dict[str, Any]]) -> str:
+    """A BOM as CSV text: library parts first (by name), then catalogue and unknown components."""
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow([title for title, _ in BOM_COLUMNS])
+
+    def supplier(row: dict[str, Any]) -> str:
+        if row.get("supplier"):
+            return str(row["supplier"])
+        if row.get("from_library"):
+            return "Link" if str(row.get("source", "")).startswith(("http://", "https://")) else "Local file"
+        return UNKNOWN_SOURCE
+    def group(row: dict[str, Any]) -> int:  # library parts, then catalogue parts, then unknown
+        return 0 if row.get("from_library") else 1 if row.get("supplier") else 2
+    for row in sorted(rows, key=lambda r: (group(r), str(r.get("name") or r.get("component")).lower())):
+        link = row.get("supplier_url") or (row.get("source") if str(row.get("source", "")).startswith(("http://", "https://")) else "")
+        values = dict(row, link=link, supplier=supplier(row), mpn=row.get("mpn") or "",
+                      name=row.get("name") or row.get("component") or row.get("description"))
+        writer.writerow([values.get(key, "") for _, key in BOM_COLUMNS])
+    return out.getvalue()
 
 
 class Service:
@@ -188,6 +253,8 @@ class Service:
             self._library_for(data).write_index()
             self._publish()
             return res
+        if action == "bom":
+            return self._bom(data)
         if action == "make_previews":
             return self._start(self._previews_job, data)
         if action == "copy_to_project":
@@ -199,6 +266,51 @@ class Service:
             verb = "is already in" if copied.get("duplicate") else "copied to"
             return {"ok": True, "part": copied, "message": f"{copied['name']} {verb} {self.library().name}."}
         raise ValueError(action)
+
+    def _bom(self, data: dict[str, Any]) -> dict[str, Any]:
+        """The active design's BOM with each library part's provenance; saved as CSV unless the caller
+        asks for the rows (command line)."""
+        bom = self.host.design_bom()
+        rows = merge_bom_rows([recognise_catalogue(self._with_library_details(dict(r))) for r in bom.get("rows") or []])
+        design = str(bom.get("design") or "Design").rstrip("*")
+        if data.get("format") == "rows":
+            return {"ok": True, "design": design, "rows": rows}
+        if not rows:
+            return {"ok": True, "message": "This design has no components yet."}
+        path = data.get("path") or self.host.pick_save_file(f"{design} BOM.csv")
+        if not path:
+            return {"ok": True, "message": "Cancelled."}
+        Path(path).write_text(bom_csv(rows), encoding="utf-8")
+        known = sum(1 for r in rows if r.get("from_library"))
+        catalogue = sum(1 for r in rows if not r.get("from_library") and r.get("supplier"))
+        unknown = len(rows) - known - catalogue
+        detail = f"{known} from the Parts Library" + (f", {catalogue} from McMaster-Carr" if catalogue else "") \
+            + (f", {unknown} of unknown source" if unknown else "")
+        return {"ok": True, "path": str(path), "rows": len(rows),
+                "message": f"Saved the BOM of {design}: {len(rows)} line{'s' if len(rows) != 1 else ''} ({detail}), to {path}."}
+
+    def _with_library_details(self, row: dict[str, Any]) -> dict[str, Any]:
+        """Fill what the component does not carry (parts inserted before provenance was stamped) from
+        the library the part came from, else the current or shared library."""
+        if not row.get("id"):
+            return row
+        libraries = []
+        if row.get("library") and Path(str(row["library"])).is_dir():
+            libraries.append(Library(row["library"]))
+        libraries += [self.library(), self.shared()]
+        for lib in libraries:
+            try:
+                part = lib.get(str(row["id"]))
+            except KeyError:
+                continue
+            for key in ("name", "mpn", "manufacturer", "package", "supplier", "supplier_url", "source",
+                        "datasheet", "category"):
+                if not row.get(key) and part.get(key):
+                    row[key] = part[key]
+            if not row.get("library"):
+                row["library"] = str(lib.root)
+            break
+        return row
 
     def _link_project(self, mode: str) -> dict[str, Any]:
         """Give the active project a library: the shared one, an existing folder, or a new folder."""

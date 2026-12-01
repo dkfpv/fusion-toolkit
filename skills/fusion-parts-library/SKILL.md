@@ -27,6 +27,7 @@ fusion-parts list usb c receptacle     # all words must match name/MPN/manufactu
 fusion-parts show C2040
 fusion-parts insert C2040              # into the active Fusion design (needs the FusionPartsLibrary add-in running)
 fusion-parts open C2040                # as a new Fusion design
+fusion-parts bom --out bom.csv         # BOM of the active design: quantities, supplier, source link, MPN, datasheet
 ```
 
 ## Organising

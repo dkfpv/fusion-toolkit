@@ -61,6 +61,8 @@ function setup(withHost = true, injectAfterTicks = null) {
   assert.equal(withPic.children.at(-1).tag, 'img');
   assert.equal(withPic.children.at(-1).src, 'file:///lib/caps/Cap%20%231/preview.png?v=abcdef012345');
   assert.equal(without.children.at(-1).textContent, 'No preview');
+  ui.$('exportBom').onclick();
+  assert.deepEqual(ui.sent.at(-1), {action: 'bom', data: {}});
   ui.$('makePreviews').onclick();
   assert.deepEqual(ui.sent.at(-1), {action: 'make_previews', data: {}});
   ui.render({library: '/lib', parts, categories: ['fasteners', 'semiconductors', 'uncategorized'],
@@ -165,5 +167,5 @@ function setup(withHost = true, injectAfterTicks = null) {
   const preview = setup(false);
   assert.equal(preview.$('preview').hidden, false);
   assert.equal(preview.sent.length, 0);
-  console.log('Parts panel: rendering, escaping, search, actions, two-click remove, job state, source hints, source tags, category filter, project libraries, thumbnails, late Fusion bridge, browser preview OK');
+  console.log('Parts panel: rendering, escaping, search, actions, two-click remove, job state, source hints, source tags, category filter, project libraries, thumbnails, BOM export, late Fusion bridge, browser preview OK');
 })().catch(e => { console.error(e); process.exit(1); });

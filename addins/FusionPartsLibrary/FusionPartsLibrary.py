@@ -75,6 +75,16 @@ class _Host:
     def open_part(self, part):
         return _ops.open_part(_app, part)
 
+    def design_bom(self):
+        return _ops.design_bom(_app)
+
+    def pick_save_file(self, name):
+        dialog = _ui.createFileDialog()
+        dialog.title = "Save the bill of materials"
+        dialog.filter = "CSV (*.csv)"
+        dialog.initialFilename = name
+        return dialog.filename if dialog.showSave() == adsk.core.DialogResults.DialogOK else None
+
     def cloud_projects(self):
         return _ops.cloud_projects(_app)
 
@@ -206,7 +216,7 @@ class _Bridge(BaseHTTPRequestHandler):
                 raise ValueError("Invalid request size")
             req = json.loads(self.rfile.read(length))
             action = str(req.get("action") or "status")
-            if action not in ("status", "list", "get", "insert", "open", "cloud", "preview"):
+            if action not in ("status", "list", "get", "insert", "open", "cloud", "preview", "bom"):
                 raise ValueError("Action not available over the bridge: " + action)
             self._send(run_on_main(lambda: _service.handle(action, req.get("payload") or {}), timeout=300))
         except Exception as exc:
