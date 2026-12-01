@@ -296,7 +296,10 @@ def _matrix_to_kicad_pose(mat: adsk.core.Matrix3D) -> dict:
     }
 
 
-def _extract_face_loops_and_holes(body, body_transform=None, drills=None):
+def _extract_face_loops_and_holes(body, body_transform=None, edge_circles=None):
+    """Outline of the PCB body's top face. Round holes count as outline only when KiCad has them as
+    Edge.Cuts circles: pin, via and NPTH holes are drills, and the body keeps them where they were cut
+    even after a received move, so matching them to footprint positions is not reliable."""
     faces=[]
     for face in body.faces:
         if face.geometry.surfaceType != adsk.core.SurfaceTypes.PlaneSurfaceType: continue
@@ -323,7 +326,8 @@ def _extract_face_loops_and_holes(body, body_transform=None, drills=None):
         if circular:
             center,diameter=circular
             holes.append(dict(x_mm=center[0],y_mm=center[1],drill_mm=diameter))
-            if any(math.hypot(center[0]-d['x_mm'],center[1]-d['y_mm'])<.02 and abs(diameter-(d.get('drill_mm') or 0))<.02 for d in (drills or [])):
+            if not any(math.hypot(center[0]-e['center_mm'][0],center[1]-e['center_mm'][1])<.02 and abs(diameter-2*e['radius_mm'])<.02
+                       for e in (edge_circles or []) if e.get('type')=='gr_circle'):
                 continue
         for ce in coedges:
             edge=ce.edge; geom=edge.geometry; kind=geom.curveType
@@ -502,12 +506,12 @@ def _extract_pcb_state(payload: dict) -> dict:
     pcb_outline = {"primitives": [], "holes": [], "bbox_mm": None}
     if pcb_body is not None:
         path = _get_active_pcb_info().get("pcb_file") or payload.get("pcb_file")
-        drills = []
+        edge_circles = []
         if path:
             try: saved = _core()._read_link(Path(path))["kicad"]
             except ValueError: saved = _core()._board_state(Path(path))
-            drills = [f for f in saved["footprints"].values() if f.get("drill_mm")]
-        pcb_outline = _extract_face_loops_and_holes(pcb_body, pcb_body_mat, drills)
+            edge_circles = [e for e in saved.get("edges", []) if e.get("type") == "gr_circle"]
+        pcb_outline = _extract_face_loops_and_holes(pcb_body, pcb_body_mat, edge_circles)
 
     sketch_outline = None
     sketch_modified = False

@@ -101,6 +101,29 @@ class AdapterTests(unittest.TestCase):
         self.a._ui.messageBox.reset_mock();payload.pop('warning');self.a._import_board=Mock(return_value={'ok':True})
         self.a._finish_export(dict(payload,mode='rebuild'))
         self.a._ui.messageBox.assert_not_called()
+    def test_board_body_outline_ignores_drilled_holes(self):
+        # Pin, via and NPTH holes in the board body are not Edge.Cuts. Only a hole KiCad also has as an
+        # Edge.Cuts circle belongs to the outline, wherever the footprints are now (a received move does
+        # not re-cut the body); otherwise a later Send writes one Edge.Cuts circle per THT pin.
+        c=sys.modules['adsk.core']; ns=types.SimpleNamespace
+        c.SurfaceTypes=ns(PlaneSurfaceType='plane'); c.Curve3DTypes=ns(Circle3DCurveType='circle',Line3DCurveType='line',Arc3DCurveType='arc')
+        c.Plane=ns(cast=lambda g:g); c.Circle3D=ns(cast=lambda g:g); c.Arc3D=ns(cast=lambda g:g)
+        class P:
+            def __init__(self,x,y): self.x,self.y=x,y
+            def copy(self): return P(self.x,self.y)
+        def line(a,b): return ns(edge=ns(geometry=ns(curveType='line'),startVertex=ns(geometry=P(*a)),endVertex=ns(geometry=P(*b))))
+        def hole(x,y,r): return ns(isOuter=False,coEdges=[ns(edge=ns(geometry=ns(curveType='circle',center=P(x,y),radius=r)))])
+        outer=ns(isOuter=True,coEdges=[line((0,0),(5,0)),line((5,0),(5,-4)),line((5,-4),(0,-4)),line((0,-4),(0,0))])
+        # cm in Fusion, y flipped: (1,-1) r=.05 -> KiCad (10,10) r=0.5 mm; (3,-2) r=.15 -> (30,20) r=1.5 mm
+        face=ns(geometry=ns(surfaceType='plane',normal=ns(z=1.0,copy=lambda:ns(z=1.0))),area=20,
+                loops=[outer,hole(1,-1,.05),hole(3,-2,.15)])
+        body=ns(faces=[face])
+        edge_circle=dict(type='gr_circle',center_mm=[30,20],radius_mm=1.5)
+        res=self.a._extract_face_loops_and_holes(body,None,[edge_circle])
+        circles=[p for p in res['primitives'] if p['type']=='gr_circle']
+        self.assertEqual([(p['center_mm'],round(p['radius_mm'],3)) for p in circles],[([30.0,20.0],1.5)])
+        self.assertEqual(len([p for p in res['primitives'] if p['type']=='gr_line']),4)
+        self.assertEqual(len(res['holes']),2)
     def test_duplicate_import_rejected(self):
         self.a._import_board(self.payload)
         with self.assertRaisesRegex(ValueError,'already imported'):self.a._import_board(self.payload)
