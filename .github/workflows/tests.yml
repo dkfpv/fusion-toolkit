@@ -4,9 +4,13 @@ jobs:
   test:
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        python: ["3.9", "3.12"]
+        # 3.9 is macOS's built-in Python (what Install.command uses); ubuntu-latest no longer ships it.
+        include:
+          - {os: macos-latest, python: "3.9"}
+          - {os: macos-latest, python: "3.12"}
+          - {os: ubuntu-latest, python: "3.12"}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
