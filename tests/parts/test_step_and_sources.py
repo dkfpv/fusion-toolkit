@@ -232,6 +232,24 @@ class DriveDownloadTests(TempHome):
         self.assertIn("TraceParts is preparing the file…", messages)
         self.assertFalse(any("Couldn't find" in m for m in messages), "waiting is not a missing button")
 
+    def test_captcha_brings_the_window_forward_and_waits_for_the_user(self):
+        steps = iter([{"clicked": False, "captcha": True}] * 5 + [{"clicked": False, "requested": True}])
+        page = FakePage(self, [self.URL], lambda p: next(steps, None) or self.drop(p))
+        calls = []
+        page_call = page.call
+        page.call = lambda method, params=None: calls.append(method) or page_call(method, params)
+        found, messages = self.run_drive(page, timeout=20)
+        self.assertEqual(found.name, "pogo.stp")
+        self.assertEqual(sum("captcha" in m for m in messages), 1, "asked once while the captcha is up")
+        self.assertTrue(messages[0].startswith("TraceParts is asking for a captcha. Solve it in the download window"))
+        self.assertIn("Page.bringToFront", calls)
+        self.assertFalse(any("Couldn't find" in m for m in messages))
+
+    def test_unsolved_captcha_times_out_with_its_own_message(self):
+        page = FakePage(self, [self.URL], lambda p: {"clicked": False, "captcha": True})
+        with self.assertRaisesRegex(TimeoutError, r"captcha was not solved \(waited 30\d s\)"):
+            self.run_drive(page, timeout=60)
+
     def test_sign_in_pauses_then_returns_to_the_part_and_clicks(self):
         sign_in = "https://www.traceparts.com/en/sign-in?ReturnUrl=x"
         # Clicking while signed out lands on the sign-in page; after signing in the site shows its home page.

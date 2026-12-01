@@ -66,6 +66,11 @@ _CLICK_DOWNLOAD_JS = r"""
   const text = e => ((e.innerText || e.textContent || e.value || e.getAttribute('aria-label') || e.title || '') + '').trim();
   const STEP = [/step\s*ap\s*214/i, /step\s*ap\s*242/i, /step\s*ap\s*203/i, /\bstep\b/i];
   const pick = items => STEP.map(re => items.find(i => re.test(text(i)))).find(Boolean);
+  // A captcha the user has to solve (never touched by this script): a visible captcha/challenge
+  // widget, or a full-page "Just a moment…" check.
+  const captcha = () => /^just a moment/i.test(document.title) ||
+    [...document.querySelectorAll('iframe')].some(f => visible(f) && f.offsetWidth > 30 &&
+      /captcha|turnstile|challenges\.cloudflare/i.test((f.src || '') + ' ' + (f.title || '')));
   if (host.includes('traceparts.com')) {
     // 1. A prepared file shows up under "My activity" as a downloads.traceparts.com link: take it.
     const product = new URLSearchParams(location.search).get('Product') || '';
@@ -86,8 +91,11 @@ _CLICK_DOWNLOAD_JS = r"""
     // 3. Ask for the file once (each request counts against the account's daily quota), then wait for step 1.
     const btn = document.querySelector('#direct-cad-download');
     if (btn) {
+      const disabled = btn.disabled || btn.classList.contains('disabled');
+      // TraceParts keeps the button disabled until its captcha is solved (a solved one stays on screen).
+      if (disabled && captcha()) { window.__fusionPartsRequested = false; return {clicked: false, captcha: true}; }
       if (window.__fusionPartsRequested) return {clicked: false, waiting: 'preparing'};
-      if (btn.disabled || btn.classList.contains('disabled')) return {clicked: false, waiting: 'download button disabled'};
+      if (disabled) return {clicked: false, waiting: 'download button disabled'};
       btn.click(); window.__fusionPartsRequested = true;
       return {clicked: false, requested: true};
     }
@@ -103,6 +111,7 @@ _CLICK_DOWNLOAD_JS = r"""
   const sameSite = e => { try { return new URL(e.href, location.href).hostname.endsWith(host.replace(/^www\./, '')); } catch (_) { return false; } };
   const link = els.find(e => /\.(step|stp|zip)(\?|$)/i.test(e.getAttribute('href') || '') && sameSite(e));
   if (link) { link.click(); return {clicked: true, href: link.getAttribute('href')}; }
+  if (captcha()) return {clicked: false, captcha: true};
   return {clicked: false, title: document.title};
 })()
 """
@@ -348,7 +357,7 @@ def drive_download(ws: Any, url: str, before: dict[Path, dict[str, float]], time
     started = clock()
     deadline = started + timeout_s
     next_try = clock() + retry_s
-    need_part, clicked, told_sign_in, told_missing = False, False, False, False
+    need_part, clicked, told_sign_in, told_missing, told_captcha = False, False, False, False, False
     attempts = 0
     while clock() < deadline:
         files = downloads.new_files(before)
@@ -391,13 +400,27 @@ def drive_download(ws: Any, url: str, before: dict[Path, dict[str, float]], time
                     next_try = clock() + 1
                 elif result.get("requested"):
                     say(f"{site} is preparing the file…")
+                elif result.get("captcha"):
+                    attempts = 0
+                    if not told_captcha:
+                        told_captcha = True
+                        try:
+                            ws.call("Page.bringToFront")
+                        except Exception:
+                            pass
+                        say(f"{site} is asking for a captcha. Solve it in the download window; "
+                            "the download continues after that.")
+                        deadline = clock() + max(timeout_s, 300)
                 elif result.get("waiting"):
-                    pass
+                    told_captcha = False
                 elif attempts >= 4 and not told_missing:
                     told_missing = True
                     say("Couldn't find the download button. Finish the download in the browser window; I'm waiting.")
         sleep(poll_s)
     waited = int(clock() - started)
+    if told_captcha:
+        raise TimeoutError(f"The {site} captcha was not solved (waited {waited} s). Solve it in the download "
+                           "window, then add the part again.")
     if need_part and told_sign_in:
         raise TimeoutError(f"You're not signed in to {site} yet (waited {waited} s). Sign in in the download "
                            "window, then add the part again.")
