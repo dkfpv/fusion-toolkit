@@ -245,6 +245,13 @@ class DriveDownloadTests(TempHome):
         self.assertIn("Page.bringToFront", calls)
         self.assertFalse(any("Couldn't find" in m for m in messages))
 
+    def test_locked_format_stops_at_once_instead_of_waiting(self):
+        page = FakePage(self, [self.URL], lambda p: {"clicked": False, "locked": "STEP AP214",
+                                                     "why": "CAD format available in the PRO plan"})
+        with self.assertRaisesRegex(PermissionError, r"STEP AP214 is locked \(CAD format available in the PRO plan\)"):
+            self.run_drive(page, timeout=600)
+        self.assertEqual(page.clicks, 1)
+
     def test_unsolved_captcha_times_out_with_its_own_message(self):
         page = FakePage(self, [self.URL], lambda p: {"clicked": False, "captcha": True})
         with self.assertRaisesRegex(TimeoutError, r"captcha was not solved \(waited 30\d s\)"):

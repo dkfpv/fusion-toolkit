@@ -77,12 +77,19 @@ _CLICK_DOWNLOAD_JS = r"""
     const ready = [...document.querySelectorAll('a.download-item[href]')].find(a =>
       /downloads\.traceparts\.com/i.test(a.href) && (!product || (a.dataset.uid || '').includes('[' + product + ']')));
     if (ready) { ready.click(); return {clicked: true, text: 'TraceParts file'}; }
-    // 2. Pick STEP in the format list (custom dropdown since 2026).
-    const items = [...document.querySelectorAll('#dropdown-cad-format .dropdown-item')];
+    // 2. Pick an unlocked STEP format in the list (custom dropdown since 2026). Formats the account
+    //    cannot download are disabled with a lock ("CAD format available in the PRO plan").
+    const items = [...document.querySelectorAll('#dropdown-cad-format .dropdown-item')].filter(i => i.dataset.value !== '-1');
+    const locked = i => /\bdisabled\b/.test(i.className) || !!i.querySelector('.tp-i-lock');
     const label = document.querySelector('#cad-format-display-label');
-    if (items.length && !/step/i.test(label ? label.textContent : '')) {
-      const item = pick(items);
-      if (item) { item.click(); return {clicked: false, selected: text(item)}; }
+    if (items.length) {
+      const step = pick(items.filter(i => !locked(i)));
+      if (!step) {
+        const lockedStep = pick(items);
+        if (lockedStep) return {clicked: false, locked: text(lockedStep), why: (lockedStep.parentElement.getAttribute('title') || '').trim()};
+      } else if (!label || !/step/i.test(label.textContent) || /\bdisabled\b/.test(label.className)) {
+        step.click(); return {clicked: false, selected: text(step)};
+      }
     }
     for (const sel of document.querySelectorAll('select')) {  // older layout
       const opt = pick([...(sel.options || [])]);
@@ -400,6 +407,11 @@ def drive_download(ws: Any, url: str, before: dict[Path, dict[str, float]], time
                     next_try = clock() + 1
                 elif result.get("requested"):
                     say(f"{site} is preparing the file…")
+                elif result.get("locked"):
+                    why = f" ({result['why']})" if result.get("why") else ""
+                    raise PermissionError(
+                        f"{site} does not let this account download this part as STEP: {result['locked']} is "
+                        f"locked{why}. Download the model elsewhere, or add a file you already have.")
                 elif result.get("captcha"):
                     attempts = 0
                     if not told_captcha:
