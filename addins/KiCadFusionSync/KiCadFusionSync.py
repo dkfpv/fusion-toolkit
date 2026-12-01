@@ -1019,6 +1019,7 @@ def _finish_export(payload):
     if not result.get('ok'): return result
     linked = _core_call('link_fusion_pcb',payload['pcb_file'])
     if not linked.get('ok'): raise RuntimeError(linked.get('error','Could not link imported geometry'))
+    if payload.get('warning'): _ui.messageBox(payload['warning'])  # e.g. footprints without a 3D model
     return _refresh(True)
 
 

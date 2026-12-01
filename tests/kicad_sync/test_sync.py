@@ -149,6 +149,21 @@ class SyncTests(unittest.TestCase):
         with patch.object(core,'find_kicad_cli',return_value='fake'),patch.object(core.subprocess,'run',return_value=subprocess.CompletedProcess([],1,'','export failed')):
             with self.assertRaisesRegex(RuntimeError,'export failed'): core.export_kicad_pcb(self.pcb)
         self.assertEqual(stale.read_text(),'old STEP')
+    def test_export_reports_components_without_3d_model(self):
+        # KiCad 10 ships .step only, so a board that still names ${KICAD9_3DMODEL_DIR}/....wrl exports
+        # without those bodies (exit code 0); the import must say so instead of linking nothing silently.
+        def fake_run(cmd,**kw):
+            Path(cmd[cmd.index('--output')+1]).write_text('STEP')
+            out='Could not add 3D model for J2.\nFile not found: ${KICAD9_3DMODEL_DIR}/x.wrl\n' if cmd[3]=='step' else ''
+            return subprocess.CompletedProcess(cmd,0,out,'')
+        with patch.object(core,'find_kicad_cli',return_value='fake'),patch.object(core.subprocess,'run',side_effect=fake_run) as run:
+            res=core.export_kicad_pcb(self.pcb,force=True)
+            self.assertEqual(res['missing_models'],['J2'])
+            self.assertIn('J2',res['warning'])
+            calls=run.call_count
+            again=core.export_kicad_pcb(self.pcb)  # cached: kicad-cli not run again, warning kept
+            self.assertEqual(run.call_count,calls)
+            self.assertEqual(again['missing_models'],['J2'])
     def test_export_only_cli_parses(self):
         a=cli.build_parser().parse_args(['import',str(self.pcb),'--no-open']);self.assertTrue(a.no_open)
     def test_push_cli_contract(self):

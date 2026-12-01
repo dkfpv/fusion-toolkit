@@ -524,8 +524,12 @@ def export_kicad_pcb(pcb_file, force=False, include_silkscreen=False, include_pa
                 if include_zones: step_args.append('--include-zones')
                 step_args.extend(['--output',str(tmpstep)])
                 jobs.append(('step', step_args, tmpstep, step))
+            missing_models = []
             for kind, args, src, dest in jobs:
                 proc = subprocess.run([cli,'pcb','export',kind]+args+[str(pcb)],capture_output=True,text=True,timeout=240)
+                if kind == 'step':
+                    missing_models = sorted(set(re.findall(r'Could not add 3D model for (\S+?)\.?\s*$',
+                                                           (proc.stdout or '')+'\n'+(proc.stderr or ''), re.M)))
                 ok_rc = (proc.returncode == 0) or (kind == 'step' and proc.returncode == 2 and src.is_file() and src.stat().st_size > 0)
                 if not ok_rc or not src.is_file():
                     raise RuntimeError(f'KiCad {kind} export failed: {proc.stderr or proc.stdout}')
@@ -533,11 +537,25 @@ def export_kicad_pcb(pcb_file, force=False, include_silkscreen=False, include_pa
             for _, _, src, dest in jobs: os.replace(src, dest)
         cache_payload = dict(pcb_sha256=sha)
         if any(export_opts.values()): cache_payload['export_opts'] = export_opts
+        if missing_models: cache_payload['missing_models'] = missing_models
         _json_write(cache, cache_payload)
+    else:
+        missing_models = old.get('missing_models', [])
     iface_path = sync/(pcb.stem+'-interface.json'); _json_write(iface_path, iface)
     return dict(ok=True, board_name=pcb.stem, pcb_file=str(pcb), pcb_sha256=sha,
                 step_file=str(step) if iface['edge_primitives'] else None, interface_file=str(iface_path),
-                interface_json=str(iface_path), interface=iface, export_opts=export_opts)
+                interface_json=str(iface_path), interface=iface, export_opts=export_opts,
+                **_missing_model_report(missing_models))
+
+
+def _missing_model_report(missing):
+    if not missing:
+        return {}
+    return dict(missing_models=missing,
+                warning=(f"KiCad found no 3D model for {', '.join(missing)}, so these come in without a body and "
+                         "can't be linked or moved. Check each footprint's 3D model path in KiCad (boards from "
+                         "older KiCad versions often point at ${KICADn_3DMODEL_DIR}/...wrl files that KiCad 10 "
+                         "no longer ships; use the .step file instead)."))
 
 
 def import_and_link_kicad_pcb(pcb_file, position_mm=None, create_sketch=True, force_export=False, no_open=False,

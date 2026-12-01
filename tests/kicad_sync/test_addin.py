@@ -89,6 +89,18 @@ class AdapterTests(unittest.TestCase):
         r=self.a._import_board(self.payload)
         self.assertTrue(r['ok']);self.assertEqual(self.design.designIntent,3)
         self.assertEqual(len(self.design.rootComponent.occurrences),1)
+    def test_import_tells_the_user_about_components_without_3d_model(self):
+        pcb=Path(tempfile.mkdtemp())/'Board.kicad_pcb';pcb.write_text('(kicad_pcb)')
+        payload=dict(self.payload,pcb_file=str(pcb),pcb_sha256=core.sha256_file(pcb),mode='import',
+                     document=self.a._app.activeDocument,missing_models=['J1'],warning='KiCad found no 3D model for J1')
+        self.a._ui.messageBox=Mock();self.a._refresh=Mock(return_value={'ok':True})
+        self.a._core_call=Mock(return_value=dict(ok=True,moved_components=[],outline_changed=False,unsupported=[],conflicts=[]))
+        self.a._finish_export(payload)
+        self.a._ui.messageBox.assert_called_once()
+        self.assertIn('J1',self.a._ui.messageBox.call_args.args[0])
+        self.a._ui.messageBox.reset_mock();payload.pop('warning');self.a._import_board=Mock(return_value={'ok':True})
+        self.a._finish_export(dict(payload,mode='rebuild'))
+        self.a._ui.messageBox.assert_not_called()
     def test_duplicate_import_rejected(self):
         self.a._import_board(self.payload)
         with self.assertRaisesRegex(ValueError,'already imported'):self.a._import_board(self.payload)
