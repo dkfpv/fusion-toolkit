@@ -190,6 +190,12 @@ class ProjectLibraryTests(TempHome):
         self.svc.handle("insert", {"id": "BRACKET", "library": str(other)})
         self.assertEqual(self.host.inserted, ["BRACKET"])
 
+    def test_reveal_library_shows_the_named_or_current_library(self):
+        self.svc.handle("reveal_library", {"library": str(self.tmp / "not-yet")})
+        self.assertTrue((self.tmp / "not-yet").is_dir(), "a library that does not exist yet is created")
+        self.svc.handle("reveal_library")
+        self.assertEqual(self.host.revealed, [str((self.tmp / "not-yet").resolve()), str(self.library_root.resolve())])
+
     def test_cancelled_folder_choice_changes_nothing_and_unsaved_designs_use_shared(self):
         self.assertEqual(self.svc.handle("project_library", {"mode": "choose"})["message"], "Cancelled.")
         self.assertTrue(self.svc.handle("state")["project_setup"])

@@ -36,7 +36,9 @@ input[type=checkbox]{accent-color:#12659b;margin:0}
 .empty{color:#5b6d79;padding:8px 0}
 details.card summary{cursor:pointer;font-weight:600}details.card[open] summary{margin-bottom:4px}
 #portals{display:flex;gap:6px;flex-wrap:wrap}
-#libpath{overflow-wrap:anywhere;font-size:12px;color:#5b6d79;flex:1;align-self:center}
+#libpath{flex:1;align-self:center}
+.pathlink{color:#12659b;text-decoration:underline;font-size:13.5px;cursor:pointer;overflow-wrap:anywhere}
+.pathlink:hover{color:#0f5683}.pathlink:focus-visible{outline:2px solid #9cc3de;outline-offset:1px}
 #libcard{padding:10px 14px}#libcard .head{align-items:center}#libname{font-weight:600}#libmeta{overflow-wrap:anywhere;margin-top:2px}
 #setup{border-color:#9cc3de;background:#f3f8fc}#setup p{margin:4px 0 0}
 .tag.shared{border-color:#c9dcea;background:#eef5fb;color:#12659b}
@@ -54,7 +56,7 @@ details.card summary{cursor:pointer;font-weight:600}details.card[open] summary{m
 
 <div class="card" id="libcard">
   <div class="head"><span><span class="muted">Library </span><span id="libname"></span></span><button id="libChange" class="small">Change…</button></div>
-  <div id="libmeta" class="muted"></div>
+  <div id="libmeta" class="muted"><span id="libproject"></span><a id="libopen" class="pathlink" href="#" title="Show this library in Finder"></a></div>
 </div>
 
 <div class="card" id="setup" hidden>
@@ -85,8 +87,9 @@ details.card summary{cursor:pointer;font-weight:600}details.card[open] summary{m
 
 <details class="card"><summary>Settings and sign-in</summary>
   <div class="field"><label>Sign in once to download from (kept for future downloads)</label><div id="portals"></div></div>
-  <div class="field"><label>Shared library folder (used by designs without a project library)</label><div class="pair"><span id="libpath"></span><button id="chooseLib" class="small">Change…</button><button id="revealLib" class="small">Open</button></div></div>
-  <div class="field"><label for="cloudProject">Fusion cloud project for “Also save to Fusion cloud”</label><input id="cloudProject"></div>
+  <div class="field"><label>Shared library folder (used by designs without a project library)</label><div class="pair"><a id="libpath" class="pathlink" href="#" title="Show the shared library in Finder"></a><button id="chooseLib" class="small">Change…</button></div></div>
+  <div class="field"><label for="cloudProject">Fusion cloud project for “Also save to Fusion cloud”</label><input id="cloudProject">
+    <div class="muted hint">Saved parts become Fusion designs in this project, one folder per category (created if missing), and Insert then places them by reference.</div></div>
   <div class="field"><label for="browserMode">GrabCAD / TraceParts downloads</label>
   <select id="browserMode"><option value="auto">Download window (clicks Download for you)</option><option value="manual">My normal browser (I click Download)</option></select></div>
   <div class="actions"><button id="saveSettings">Save settings</button></div>
@@ -161,7 +164,8 @@ function renderLibrary(){
   const pr=state.project,setup=!!(pr&&(state.project_setup||changing));
   const shared=!pr||state.library===state.shared_library;
   $('libname').textContent=shared?'Shared library':(state.library_name||'Project library');
-  $('libmeta').textContent=(pr?'Project '+pr.name+' · ':'Unsaved design · ')+(state.library||'');
+  $('libproject').textContent=(pr?'Project '+pr.name:'Unsaved design')+' · ';
+  $('libopen').textContent=state.library||'';
   $('libChange').hidden=!pr||setup;
   $('setup').hidden=!setup;$('setupCancelRow').hidden=!changing;
   $('setupTitle').textContent=pr?(changing?'Change the parts library of '+pr.name:pr.name+' has no parts library yet'):'';
@@ -177,7 +181,8 @@ $('addFile').onclick=()=>send('add_file',addPayload());
 $('search').oninput=renderList;
 $('chooseLib').onclick=()=>send('choose_library');
 $('libChange').onclick=()=>{changing=true;renderLibrary()};$('setupCancel').onclick=()=>{changing=false;renderLibrary()};
-$('useShared').onclick=()=>linkProject('shared');$('chooseFolder').onclick=()=>linkProject('choose');$('newLibrary').onclick=()=>linkProject('new');$('revealLib').onclick=()=>send('reveal_library');
+$('useShared').onclick=()=>linkProject('shared');$('chooseFolder').onclick=()=>linkProject('choose');$('newLibrary').onclick=()=>linkProject('new');$('libpath').onclick=e=>{e&&e.preventDefault&&e.preventDefault();send('reveal_library',{library:state.shared_library||state.library})};
+$('libopen').onclick=e=>{e&&e.preventDefault&&e.preventDefault();send('reveal_library',{library:state.library})};
 $('saveSettings').onclick=()=>send('settings',{cloud_project:$('cloudProject').value.trim(),browser_mode:$('browserMode').value}).then(r=>r&&status('Settings saved.','done'));
 window.fusionJavaScriptHandler={handle(action,data){try{if(action==='state')render(JSON.parse(data))}catch(e){status(e.message,'failed')}return 'OK'}};
 // Fusion injects window.adsk after the page has started; wait for it (like the KiCad panel) before giving up.

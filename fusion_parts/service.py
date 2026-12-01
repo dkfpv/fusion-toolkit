@@ -146,10 +146,10 @@ class Service:
             part = self._part(data)
             self.host.reveal(part.get("model_path") or part["folder"])
             return {"ok": True}
-        if action == "reveal_library":
-            lib = self._library_for(data)
-            lib.root.mkdir(parents=True, exist_ok=True)
-            self.host.reveal(str(lib.root))
+        if action == "reveal_library":  # the named library (created if it does not exist yet), else the current one
+            root = Library(data["library"]).root if data.get("library") else self.library().root
+            root.mkdir(parents=True, exist_ok=True)
+            self.host.reveal(str(root))
             return {"ok": True}
         if action == "remove":
             result = self._library_for(data).remove(str(data.get("id")))

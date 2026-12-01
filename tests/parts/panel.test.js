@@ -96,7 +96,13 @@ function setup(withHost = true, injectAfterTicks = null) {
                        {id: 'NUT', name: 'Nut', library: '/shared', shared: true}]});
   assert.equal(proj.$('setup').hidden, true);
   assert.equal(proj.$('libname').textContent, 'Robot Arm');
-  assert.equal(proj.$('libmeta').textContent, 'Project Robot Arm · /robot/parts');
+  assert.equal(proj.$('libproject').textContent + proj.$('libopen').textContent, 'Project Robot Arm · /robot/parts');
+  // Both library paths are links that show the folder in Finder.
+  proj.$('libopen').onclick({preventDefault() {}});
+  assert.deepEqual(proj.sent.at(-1), {action: 'reveal_library', data: {library: '/robot/parts'}});
+  proj.$('libpath').onclick({preventDefault() {}});
+  assert.deepEqual(proj.sent.at(-1), {action: 'reveal_library', data: {library: '/shared'}});
+  assert.equal(proj.$('libpath').textContent, '/shared');
   const [servo, nut] = proj.$('list').children;
   assert.equal(servo.children[0].children.length, 0, 'project parts carry no shared tag');
   assert.equal(nut.children[0].children[0].textContent, 'shared');
@@ -116,7 +122,7 @@ function setup(withHost = true, injectAfterTicks = null) {
   // An unsaved design: shared library, no setup.
   proj.render({...base, project: null, project_setup: false, library: '/shared', shared_library: '/shared', parts: []});
   assert.equal(proj.$('libname').textContent, 'Shared library');
-  assert.match(proj.$('libmeta').textContent, /^Unsaved design/);
+  assert.match(proj.$('libproject').textContent, /^Unsaved design/);
   assert.equal(proj.$('setup').hidden, true);
 
   // Fusion injects window.adsk after the page script starts: the panel waits and then loads its state.
