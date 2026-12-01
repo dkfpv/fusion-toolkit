@@ -71,10 +71,11 @@ Open **Utilities → Add-Ins → Parts Library**.
 - **Add a part**: paste one of these into the box, optionally give it a name and category, and click **Add part**:
   - an LCSC/JLCPCB number like `C2040` or a product link: the 3D model, MPN, manufacturer and package come from EasyEDA;
   - a **GrabCAD** or **TraceParts** link: a browser window opens and the download is clicked for you. The first time, sign in under **Settings and sign-in**; the sign-in is remembered. If the site asks you to pick a format or accept something, do it in that window; the panel waits for the file;
-  - a direct link to a `.step`/`.zip` file, `latest` (newest CAD file in your Downloads), or use **Choose file…**.
+  - a direct link to a `.step`/`.zip` file, or `latest` (newest CAD file in your Downloads);
+  - files already on your computer: **Choose files…** takes STEP, IGES, Fusion `.f3d`, SAT/SMT, STL or ZIP files; pick several to add one part each (or paste a file path into the box).
 - **Insert into current design** (on by default) puts the part at the origin and opens the Move tool so you can drag it into place.
 - **Also save to Fusion cloud** stores it as a Fusion design in the cloud (by default in the current design's project, in a *Parts Library* folder; or an existing project picked in Settings), so it can be inserted by reference and shared with your team.
-- The **Library** list has search, a preview picture of each part (rendered from its own 3D model when it is added; **Settings → Make missing previews** for older parts), **Insert**, **Open** (as its own design), **Show file**, **Save to cloud** and **Remove** (moves the part to a `.trash` folder).
+- The **Library** list has search, a category filter, a tag showing where each part came from (*LCSC*, *GrabCAD*, *TraceParts*, *Link* or *Local*), a preview picture of each part (rendered from its own 3D model when it is added; **Settings → Make missing previews** for older parts), **Insert**, **Open** (as its own design), **Show file**, **Save to cloud** and **Remove** (moves the part to a `.trash` folder).
 
 The library is a normal folder (default `Documents/Fusion Parts Library`, change it in Settings): one folder per part with the model, a `part.json` and any datasheets, plus an `index.csv` you can open in a spreadsheet. Put it in iCloud/Dropbox/git to share it.
 

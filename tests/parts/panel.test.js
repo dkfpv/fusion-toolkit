@@ -37,6 +37,19 @@ function setup(withHost = true, injectAfterTicks = null) {
   const list = ui.$('list').children;
   assert.equal(list.length, 2);
   assert.equal(list[0].children[0].textContent, '<b>RP2040</b>', 'names are rendered as text, never HTML');
+  // Source tags: supplier, else Link for web sources, else Local.
+  const tags = row => row.children[0].children.map(t => t.textContent);
+  ui.render({library: '/lib', categories: [], settings: {}, portals: [], job: null, parts: [
+    {id: 'A', name: 'A', supplier: 'TraceParts', source: 'https://www.traceparts.com/x'},
+    {id: 'B', name: 'B', supplier: 'LCSC', source: 'https://www.lcsc.com/product-detail/C1.html'},
+    {id: 'C', name: 'C', supplier: '', source: '/Users/me/Downloads/bracket.step'},
+    {id: 'D', name: 'D', supplier: '', source: 'https://example.com/d.step'}]});
+  assert.deepEqual(ui.$('list').children.map(tags), [['TraceParts'], ['LCSC'], ['Local'], ['Link']]);
+  ui.$('search').value = 'local'; ui.$('search').oninput();
+  assert.deepEqual(ui.$('list').children.map(r => r.children[0].textContent), ['C'], 'the source is searchable');
+  ui.$('search').value = '';
+  ui.render({library: '/lib', parts, categories: ['fasteners', 'semiconductors', 'uncategorized'],
+             settings: {cloud_project: 'Parts Library', browser_mode: 'auto'}, portals: ['grabcad', 'traceparts'], job: null});
   assert.match(list[0].children[1].textContent, /7 × 7 × 0.9 mm/);
   assert.equal(list[1].children[2].children.some(b => b.textContent === 'Save to cloud'), false, 'cloud parts hide Save to cloud');
   assert.equal(ui.$('count').textContent, '2 parts');
@@ -55,6 +68,12 @@ function setup(withHost = true, injectAfterTicks = null) {
 
   ui.$('search').value = 'spacer'; ui.$('search').oninput();
   assert.equal(ui.$('list').children.length, 1);
+  ui.$('search').value = '';
+  // Category filter: "All categories" plus each category with its count; combines with the search.
+  assert.deepEqual(ui.$('catFilter').children.map(o => o.textContent), ['All categories', 'fasteners (1)', 'semiconductors (1)']);
+  ui.$('catFilter').value = 'semiconductors'; ui.$('catFilter').onchange();
+  assert.deepEqual(ui.$('list').children.map(r => r.children[0].textContent), ['<b>RP2040</b>']);
+  ui.$('catFilter').value = ''; ui.$('search').value = 'spacer'; ui.$('search').oninput();
 
   // Insert button sends the part id.
   ui.$('list').children[0].children[2].children[0].onclick();
@@ -116,7 +135,7 @@ function setup(withHost = true, injectAfterTicks = null) {
   assert.deepEqual(proj.sent.at(-1), {action: 'reveal_library', data: {library: '/shared'}});
   assert.equal(proj.$('libpath').textContent, '/shared');
   const [servo, nut] = proj.$('list').children;
-  assert.equal(servo.children[0].children.length, 0, 'project parts carry no shared tag');
+  assert.equal(servo.children[0].children.some(t => t.textContent === 'shared'), false, 'project parts carry no shared tag');
   assert.equal(nut.children[0].children[0].textContent, 'shared');
   const nutButtons = nut.children[2].children.map(b => b.textContent);
   assert.deepEqual(nutButtons.slice(0, 2), ['Insert', 'Copy to project']);
@@ -146,5 +165,5 @@ function setup(withHost = true, injectAfterTicks = null) {
   const preview = setup(false);
   assert.equal(preview.$('preview').hidden, false);
   assert.equal(preview.sent.length, 0);
-  console.log('Parts panel: rendering, escaping, search, actions, two-click remove, job state, source hints, project libraries, thumbnails, late Fusion bridge, browser preview OK');
+  console.log('Parts panel: rendering, escaping, search, actions, two-click remove, job state, source hints, source tags, category filter, project libraries, thumbnails, late Fusion bridge, browser preview OK');
 })().catch(e => { console.error(e); process.exit(1); });

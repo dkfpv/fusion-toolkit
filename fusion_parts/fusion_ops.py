@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import time
 from typing import Any
 
@@ -31,6 +32,23 @@ def _options(app: Any, path: str) -> Any:
     if ext == ".f3d":
         return mgr.createFusionArchiveImportOptions(path)
     raise ValueError(f"Fusion cannot import {ext} files directly. Use a STEP version of the part.")
+
+
+def _without_stray_xref(path: str, run: Any) -> Any:
+    """Importing an .f3d makes Fusion write a copy of it into an _XRef_ folder beside the file (inside
+    the part's library folder). The design keeps its own copy, so remove that folder afterwards, unless
+    it was there before."""
+    xref = os.path.join(os.path.dirname(path), "_XRef_")
+    existed = os.path.exists(xref)
+    try:
+        return run()
+    finally:
+        if path.lower().endswith(".f3d") and not existed and os.path.isdir(xref):
+            shutil.rmtree(xref, ignore_errors=True)
+
+
+def _import_to_target(app: Any, path: str, target: Any) -> Any:
+    return _without_stray_xref(path, lambda: app.importManager.importToTarget(_options(app, path), target))
 
 
 def _active_design(app: Any) -> Any:
@@ -94,7 +112,7 @@ def insert(app: Any, ui: Any, part: dict[str, Any], move: bool = True) -> dict[s
             occurrence = root.occurrences.addNewComponent(adsk.core.Matrix3D.create())
             occurrence.component.meshBodies.add(path, adsk.fusion.MeshUnits.MillimeterMeshUnit)
         else:
-            app.importManager.importToTarget(_options(app, path), root)
+            _import_to_target(app, path, root)
             if root.occurrences.count > before:
                 occurrence = root.occurrences.item(root.occurrences.count - 1)
     if occurrence is None:
@@ -126,7 +144,7 @@ def open_part(app: Any, part: dict[str, Any]) -> dict[str, Any]:
     path = part.get("model_path") or ""
     if not os.path.isfile(path):
         raise FileNotFoundError(f"Model file missing: {path}")
-    doc = app.importManager.importToNewDocument(_options(app, path))
+    doc = _without_stray_xref(path, lambda: app.importManager.importToNewDocument(_options(app, path)))
     try:
         design = adsk.fusion.Design.cast(doc.products.itemByProductType("DesignProductType"))
         if design:
@@ -191,7 +209,7 @@ def save_to_cloud(app: Any, part: dict[str, Any], project_name: str) -> dict[str
     doc = app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType)
     try:
         design = adsk.fusion.Design.cast(doc.products.itemByProductType("DesignProductType"))
-        if not app.importManager.importToTarget(_options(app, path), design.rootComponent):
+        if not _import_to_target(app, path, design.rootComponent):
             raise RuntimeError("Fusion could not import the model.")
         _stamp(design.rootComponent, part)
         doc.saveAs(name, folder, f"{part.get('id')}: {part.get('mpn') or ''} {part.get('manufacturer') or ''}".strip(), "")
@@ -303,7 +321,7 @@ def model_meshes(app: Any, path: str) -> list[Any]:
     try:
         design = adsk.fusion.Design.cast(doc.products.itemByProductType("DesignProductType"))
         _allow_components(design)
-        if not app.importManager.importToTarget(_options(app, path), design.rootComponent):
+        if not _import_to_target(app, path, design.rootComponent):
             raise RuntimeError("Fusion could not import the model.")
         root = design.rootComponent
         meshes = [m for i in range(root.bRepBodies.count) for m in _meshes(root.bRepBodies.item(i))]

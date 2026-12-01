@@ -7,7 +7,8 @@ The add-in supplies a small ``host`` object:
     host.insert(part)        -> fusion_ops.insert(...)
     host.open_part(part)     -> fusion_ops.open_part(...)
     host.save_to_cloud(part, project) -> fusion_ops.save_to_cloud(...)
-    host.pick_file() / host.pick_folder() -> path or None (main thread)
+    host.pick_files()        -> list of chosen file paths, empty if cancelled (main thread)
+    host.pick_folder()       -> path or None (main thread)
     host.reveal(path)        -> show a file/folder in Finder/Explorer
     host.active_project()    -> {"id", "name"} of the active design's Fusion project, or None (main thread)
     host.make_preview(part)  -> render preview.png from the part's model (main thread; optional)
@@ -30,8 +31,8 @@ from .catalog import Library
 PANEL_ACTIONS = {"state", "add", "add_file", "insert", "open", "cloud", "reveal", "reveal_library", "remove",
                  "edit", "login", "settings", "choose_library", "project_library", "copy_to_project",
                  "preview", "make_previews"}
-PART_FIELDS = ("id", "name", "category", "manufacturer", "mpn", "package", "supplier", "size_mm", "model",
-               "fusion_cloud", "folder", "model_sha256", "preview_path")
+PART_FIELDS = ("id", "name", "category", "manufacturer", "mpn", "package", "supplier", "source", "size_mm",
+               "model", "fusion_cloud", "folder", "model_sha256", "preview_path")
 
 
 class Service:
@@ -133,11 +134,11 @@ class Service:
             return {"ok": True, "parts": self.library().parts(data.get("query"), data.get("category"))}
         if action == "get":
             return {"ok": True, "part": self._part(data)}
-        if action == "add_file":
-            path = self.host.pick_file()
-            if not path:
+        if action == "add_file":  # one or more files already on this computer
+            paths = [str(p) for p in (self.host.pick_files() or []) if p]
+            if not paths:
                 return {"ok": True, "message": "Cancelled."}
-            data = dict(data, source=path)
+            data = dict(data, sources=paths)
             action = "add"
         if action == "add":
             # Fix the target now (the project may change while the download runs).
@@ -239,32 +240,61 @@ class Service:
                           detail=traceback.format_exc(limit=3))
 
     def _add_job(self, data: dict[str, Any]) -> None:
-        source = str(data.get("source") or "").strip()
+        sources = [str(x).strip() for x in (data.get("sources") or [data.get("source")]) if str(x or "").strip()]
         lib = Library(data["library"]) if data.get("library") else self.library()  # created on first add
-        part = lib.add(
-            source,
-            name=(data.get("name") or "").strip() or None,
-            category=(data.get("category") or "").strip() or None,
-            part_id=(data.get("part_id") or "").strip() or None,
-            on_progress=lambda msg: self._set_job(message=msg),
-        )
-        messages = [("Already in the library: " if part.get("duplicate") else "Added ") + f"{part['name']} ({part['id']})."]
-        if data.get("cloud"):
-            self._set_job(message="Saving to the Fusion cloud…")
-            res = self.host.run_on_main(lambda: self._cloud(part, lib))
-            messages.append(res.get("message", ""))
-            part = lib.get(part["id"])
-        if not part.get("preview_path") and hasattr(self.host, "make_preview"):
-            self._set_job(message="Making a preview…")
-            try:  # a preview is a nicety: never fail the add over it
-                self.host.run_on_main(lambda: self.host.make_preview(lib.get(part["id"])))
-            except Exception:
-                pass
-        if data.get("insert"):
-            self._set_job(message="Inserting into the active design…")
-            res = self.host.run_on_main(lambda: self.host.insert(part))
-            messages.append(res.get("message", ""))
-        self._set_job(state="done", message=" ".join(m for m in messages if m), part_id=part["id"])
+        several = len(sources) > 1
+        added, failed, messages, last = [], [], [], None
+        for n, source in enumerate(sources, 1):
+            prefix = f"{n}/{len(sources)}: " if several else ""
+            try:
+                part = lib.add(
+                    source,
+                    name=None if several else (data.get("name") or "").strip() or None,  # one name fits one part
+                    category=(data.get("category") or "").strip() or None,
+                    part_id=None if several else (data.get("part_id") or "").strip() or None,
+                    on_progress=lambda msg: self._set_job(message=prefix + msg),
+                )
+            except Exception as exc:
+                if not several:
+                    raise
+                failed.append(f"{Path(source).name} ({exc})")
+                continue
+            added.append(part)
+            last = part
+            if not several:
+                messages.append(("Already in the library: " if part.get("duplicate") else "Added ")
+                                + f"{part['name']} ({part['id']}).")
+            if data.get("cloud"):
+                self._set_job(message=prefix + "Saving to the Fusion cloud…")
+                res = self.host.run_on_main(lambda part=part: self._cloud(part, lib))
+                if not several:
+                    messages.append(res.get("message", ""))
+                part = lib.get(part["id"])
+            if not part.get("preview_path") and hasattr(self.host, "make_preview"):
+                self._set_job(message=prefix + "Making a preview…")
+                try:  # a preview is a nicety: never fail the add over it
+                    self.host.run_on_main(lambda part=part: self.host.make_preview(lib.get(part["id"])))
+                except Exception:
+                    pass
+            if data.get("insert"):
+                self._set_job(message=prefix + "Inserting into the active design…")
+                res = self.host.run_on_main(lambda part=part: self.host.insert(part))
+                if not several:
+                    messages.append(res.get("message", ""))
+        if several:
+            new = [p["name"] for p in added if not p.get("duplicate")]
+            dupes = [p["name"] for p in added if p.get("duplicate")]
+            if new:
+                messages.append(f"Added {len(new)} part{'s' if len(new) != 1 else ''}: {', '.join(new)}.")
+            if dupes:
+                messages.append("Already in the library: " + ", ".join(dupes) + ".")
+            if data.get("insert") and added:
+                messages.append(f"Inserted {len(added)} into the active design.")
+            if failed:
+                messages.append("Could not add: " + "; ".join(failed) + ".")
+        state = "failed" if several and not added else "done"
+        self._set_job(state=state, message=" ".join(m for m in messages if m),
+                      part_id=last["id"] if last else None)
 
     def _previews_job(self, data: dict[str, Any]) -> None:
         libraries = {self.library().root: self.library(), self.shared().root: self.shared()}

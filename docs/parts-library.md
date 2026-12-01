@@ -8,7 +8,7 @@
 | A grabcad.com, traceparts.com, 3dcontentcentral.com, snapeda.com or ultralibrarian.com link | The page opens in a browser and the download is triggered (see below). |
 | Any other link | If it points to a file (`.step`, `.zip`, …) it is downloaded directly; if it's a web page it is treated like the sites above. |
 | `latest` | The newest CAD or ZIP file in `~/Downloads`. |
-| A file or folder path | Copied into the library. |
+| A file or folder path, or **Choose files…** in the panel (several at once: one part each) | Copied into the library. STEP, IGES, Fusion `.f3d`, SAT/SMT, STL and ZIP files. The part's tag in the list says *Local*. |
 
 ZIP archives are unpacked safely (no paths outside the archive, max 1 GB, nested ZIPs from TraceParts are opened). The best model is chosen in this order: STEP, F3D, IGES, SAT/SMT, STL, others. Datasheets and other formats are kept in the part's `files/` folder.
 

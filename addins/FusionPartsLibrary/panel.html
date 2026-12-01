@@ -45,6 +45,8 @@ details.card summary{cursor:pointer;font-weight:600}details.card[open] summary{m
 #libcard{padding:10px 14px}#libcard .head{align-items:center}#libname{font-weight:600}#libmeta{overflow-wrap:anywhere;margin-top:2px}
 #setup{border-color:#9cc3de;background:#f3f8fc}#setup p{margin:4px 0 0}
 .tag.shared{border-color:#c9dcea;background:#eef5fb;color:#12659b}
+.tag.src{border-color:#d9e1e7;background:#f5f7f9;color:#5b6d79}
+.filters{display:flex;gap:8px;margin:2px 0 4px}.filters #search{flex:1;margin:0;min-width:0}.filters select{width:auto;max-width:45%}
 </style></head><body>
 <h1>Parts Library</h1>
 <p class="lead">Download a part once, insert it into any design.</p>
@@ -78,13 +80,13 @@ details.card summary{cursor:pointer;font-weight:600}details.card[open] summary{m
     <div class="field"><label for="category">Category</label><input id="category" list="categories" placeholder="uncategorized"><datalist id="categories"></datalist></div>
   </div>
   <div class="checks"><label><input type="checkbox" id="insert" checked>Insert into current design</label><label><input type="checkbox" id="cloud">Also save to Fusion cloud</label></div>
-  <div class="actions"><button id="add" class="primary">Add part</button><button id="addFile">Choose file…</button></div>
+  <div class="actions"><button id="add" class="primary">Add part</button><button id="addFile" title="Add STEP, IGES, Fusion (.f3d), STL or ZIP files from this computer; pick several to add one part each">Choose files…</button></div>
   <div id="status" role="status" aria-live="polite"></div>
 </div>
 
 <div class="card">
   <div class="head"><strong>Library</strong><span id="count" class="muted"></span></div>
-  <input id="search" type="search" placeholder="Search name, MPN, manufacturer, package…">
+  <div class="filters"><input id="search" type="search" placeholder="Search name, MPN, manufacturer, package…" aria-label="Search parts"><select id="catFilter" aria-label="Category"></select></div>
   <div id="list"></div>
 </div>
 
@@ -138,9 +140,25 @@ function thumbnail(p){
   img.src=fileUrl(p.preview_path)+'?v='+String(p.model_sha256||'').slice(0,12);  // a new model means a new picture
   return img;
 }
+// Where a part came from: its supplier (LCSC, GrabCAD, TraceParts, …), a web link, or a file on this computer.
+function sourceLabel(p){
+  if(p.supplier)return String(p.supplier);
+  return /^https?:\/\//i.test(String(p.source||''))?'Link':'Local';
+}
+function renderCategories(){
+  const sel=$('catFilter'),cur=sel.value||'',counts={};
+  for(const p of state.parts)if(p.category)counts[p.category]=(counts[p.category]||0)+1;
+  sel.replaceChildren();
+  const opt=(value,text)=>{const o=el('option',text);o.value=value;sel.append(o)};
+  opt('','All categories');
+  for(const c of Object.keys(counts).sort())opt(c,c+' ('+counts[c]+')');
+  sel.value=counts[cur]?cur:'';
+}
 function renderList(){
   const q=$('search').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const parts=state.parts.filter(p=>{const h=[p.id,p.name,p.category,p.manufacturer,p.mpn,p.package,p.supplier].join(' ').toLowerCase();return q.every(w=>h.includes(w))});
+  const cat=$('catFilter').value||'';
+  const parts=state.parts.filter(p=>{const h=[p.id,p.name,p.category,p.manufacturer,p.mpn,p.package,p.supplier,sourceLabel(p)].join(' ').toLowerCase();
+    return (!cat||p.category===cat)&&q.every(w=>h.includes(w))});
   $('count').textContent=state.parts.length===1?'1 part':state.parts.length+' parts';
   const list=$('list');list.replaceChildren();
   if(!parts.length){list.append(el('div',state.parts.length?'No matches.':'Your library is empty. Add a part above.','empty'));return}
@@ -149,6 +167,7 @@ function renderList(){
     const ref={id:p.id};if(p.library)ref.library=p.library;  // act on the library the part lives in
     if(p.shared)title.append(el('span','shared','tag shared'));
     if(p.fusion_cloud&&p.fusion_cloud.data_file_id)title.append(el('span','cloud','tag'));
+    title.append(el('span',sourceLabel(p),'tag src'));
     row.append(title,el('div',[p.category,p.mpn||p.id,p.manufacturer,p.package,size(p)].filter(Boolean).join(' · '),'pmeta'));
     const a=el('div',null,'pactions');
     a.append(btn('Insert',()=>{status('Inserting '+p.name+'…','running');send('insert',ref)},'small primary'));
@@ -175,6 +194,7 @@ function render(s){
   for(const p of state.portals)portals.append(btn(SITES[p]||p,()=>send('login',{portal:p}),'small'));
   const job=state.job;const busy=!!(job&&job.state==='running');$('add').disabled=$('addFile').disabled=busy;
   if(job&&job.message)status(job.message,job.state||'info');
+  renderCategories();
   renderList();
 }
 let changing=false;  // "Change…" reopens the setup card for a project that already has a library
@@ -196,7 +216,7 @@ $('source').onkeydown=e=>{if(e.key==='Enter')$('add').onclick()};
 $('hint').dataset.idle=$('hint').textContent;
 $('source').oninput=()=>{$('hint').textContent=describe($('source').value)||$('hint').dataset.idle};
 $('addFile').onclick=()=>send('add_file',addPayload());
-$('search').oninput=renderList;
+$('search').oninput=renderList;$('catFilter').onchange=renderList;
 $('chooseLib').onclick=()=>send('choose_library');
 $('makePreviews').onclick=()=>{status('Making previews…','running');send('make_previews')};
 $('libChange').onclick=()=>{changing=true;renderLibrary()};$('setupCancel').onclick=()=>{changing=false;renderLibrary()};

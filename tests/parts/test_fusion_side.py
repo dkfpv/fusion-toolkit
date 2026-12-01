@@ -120,6 +120,22 @@ class FusionOpsTests(TempHome):
         self.ops.insert(self.app, None, self.part(fusion_cloud={"data_file_id": "urn:1"}))
         self.assertEqual([o.isGroundToParent for o in self.root.occurrences], [False, False])
 
+    def test_inserting_an_f3d_removes_the_xref_copy_fusion_writes(self):
+        f3d = self.write("lib/Flange/Flange.f3d", b"PK fusion archive")
+        xref = f3d.parent / "_XRef_"
+
+        def import_like_fusion(opts, target):  # Fusion copies an imported .f3d into _XRef_ next to it
+            xref.mkdir(exist_ok=True)
+            (xref / "Flange.f3d").write_bytes(b"copy")
+            target.occurrences.append(types.SimpleNamespace(component=Component(), isGroundToParent=True))
+            return True
+        self.app.importManager.importToTarget.side_effect = import_like_fusion
+        self.ops.insert(self.app, None, self.part(model_path=str(f3d)))
+        self.assertFalse(xref.exists())
+        xref.mkdir()  # an _XRef_ that was there before is the user's: keep it
+        self.ops.insert(self.app, None, self.part(model_path=str(f3d)))
+        self.assertTrue(xref.exists())
+
     def test_insert_prefers_cloud_and_falls_back(self):
         self.app.data.findFileById.return_value = types.SimpleNamespace(name="Relay v1")
         res = self.ops.insert(self.app, None, self.part(fusion_cloud={"data_file_id": "urn:1"}))

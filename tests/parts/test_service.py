@@ -48,8 +48,10 @@ class FakeHost:
         return {"ok": True, "data_file_id": "urn:file:1", "project": project or "Robot Arm",
                 "folder": part["category"], "message": "Saved."}
 
-    def pick_file(self):
-        return self.file
+    def pick_files(self):
+        if isinstance(self.file, list):
+            return self.file
+        return [self.file] if self.file else []
 
     def pick_folder(self):
         return self.folder
@@ -106,6 +108,23 @@ class ServiceTests(TempHome):
         self.svc.handle("add_file", {"insert": False})
         self.assertEqual(wait(self.svc)["state"], "done")
         self.assertEqual(self.host.inserted, [])
+
+    def test_choose_several_local_files_adds_one_part_each(self):
+        knob = self.write("Knob.step", STEP.replace("Test Block", "Knob"))
+        flange = self.write("flange/Flange, Coupling 10mm.f3d", b"PK\x03\x04 fusion archive")
+        self.host.file = [str(knob), str(flange), str(self.tmp / "gone.step"), str(knob)]
+        self.svc.handle("add_file", {"category": "mechanical", "insert": True, "name": "ignored for several"})
+        job = wait(self.svc)
+        self.assertEqual(job["state"], "done", job)
+        self.assertIn("Added 2 parts: Knob, Flange, Coupling 10mm.", job["message"])
+        self.assertIn("Already in the library: Knob.", job["message"])
+        self.assertIn("Could not add: gone.step", job["message"])
+        self.assertEqual(self.host.inserted, ["KNOB", "FLANGE_COUPLING_10MM", "KNOB"])
+        parts = {p["id"]: p for p in Library().parts()}
+        self.assertEqual(set(parts), {"KNOB", "FLANGE_COUPLING_10MM"})
+        self.assertTrue(parts["FLANGE_COUPLING_10MM"]["model_path"].endswith(".f3d"))
+        self.assertEqual({p["category"] for p in parts.values()}, {"mechanical"})
+        self.assertEqual(self.svc.handle("state")["parts"][0]["source"], str(flange.resolve()))
 
     def test_part_actions(self):
         Library().add_file(self.write("Knob.step", STEP))

@@ -84,11 +84,14 @@ class _Host:
     def save_to_cloud(self, part, project):
         return _ops.save_to_cloud(_app, part, project)
 
-    def pick_file(self):
+    def pick_files(self):
         dialog = _ui.createFileDialog()
-        dialog.title = "Choose a 3D model or ZIP to add to the library"
+        dialog.title = "Choose 3D models or ZIPs to add to the library (each file becomes a part)"
         dialog.filter = "3D models (*.step;*.stp;*.iges;*.igs;*.sat;*.smt;*.f3d;*.stl;*.zip);;All files (*.*)"
-        return dialog.filename if dialog.showOpen() == adsk.core.DialogResults.DialogOK else None
+        dialog.isMultiSelectEnabled = True
+        if dialog.showOpen() != adsk.core.DialogResults.DialogOK:
+            return []
+        return list(dialog.filenames)
 
     def pick_folder(self):
         dialog = _ui.createFolderDialog()
