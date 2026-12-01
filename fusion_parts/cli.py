@@ -59,7 +59,7 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("login", help="sign in to a download site once").add_argument("portal", choices=sorted(browser.PORTALS))
     sub.add_parser("inspect", help="size and names of a STEP/STL file").add_argument("file")
-    sub.add_parser("reindex", help="rewrite index.csv")
+    sub.add_parser("reindex", help="measure every model again and rewrite index.csv")
     s = sub.add_parser("settings", help="show or change settings")
     s.add_argument("--library-path")
     s.add_argument("--cloud-project")
@@ -98,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "inspect":
             result = dict(step_info.inspect(args.file), sha256=step_info.sha256_file(args.file))
         elif args.cmd == "reindex":
-            result = {"ok": True, "index": str(lib.write_index())}
+            result = {"ok": True, "remeasured": lib.remeasure(), "index": str(lib.write_index())}
         elif args.cmd == "settings":
             updates = {k: v for k, v in (("library_path", args.library_path), ("cloud_project", args.cloud_project),
                                          ("browser_mode", args.browser_mode)) if v}

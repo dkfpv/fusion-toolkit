@@ -309,10 +309,21 @@ def open_login(portal: str) -> dict[str, Any]:
 
 
 def _open_tab(port: int = CDP_PORT) -> str:
-    """A new tab for one download, so a sign-in the user is doing in another tab is left alone."""
-    req = urllib.request.Request(f"http://127.0.0.1:{port}/json/new?about:blank", method="PUT")
-    with urllib.request.urlopen(req, timeout=5) as r:
-        return json.loads(r.read().decode())["webSocketDebuggerUrl"]
+    """A new background tab for one download: it does not pull the download window in front of
+    Fusion (only a sign-in brings it forward), and leaves a sign-in in another tab alone."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=5) as r:
+            browser_ws = json.loads(r.read().decode())["webSocketDebuggerUrl"]
+        ws = _CDP(browser_ws)
+        try:
+            target = ws.call("Target.createTarget", {"url": "about:blank", "background": True})["result"]["targetId"]
+        finally:
+            ws.close()
+        return f"ws://127.0.0.1:{port}/devtools/page/{target}"
+    except (OSError, KeyError, ValueError, ConnectionError):
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/json/new?about:blank", method="PUT")
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return json.loads(r.read().decode())["webSocketDebuggerUrl"]
 
 
 def _settled(path: Path, sleep: Callable[[float], None], poll_s: float) -> bool:

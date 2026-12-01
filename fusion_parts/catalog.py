@@ -248,6 +248,24 @@ class Library:
         if folder != self.root and folder.is_dir() and not any(folder.iterdir()):
             folder.rmdir()
 
+    def remeasure(self) -> list[str]:
+        """Measure every part's model again (after a fix to the size estimate); returns the ids changed."""
+        changed = []
+        for part in self.parts():
+            folder = Path(part["folder"])
+            try:
+                size = step_info.inspect(folder / part["model"]).get("size_mm")
+            except (OSError, ValueError):
+                continue
+            if size and size != part.get("size_mm"):
+                stored = json.loads((folder / "part.json").read_text(encoding="utf-8"))
+                stored["size_mm"] = size
+                _write_json(folder / "part.json", stored)
+                changed.append(part["id"])
+        if changed:
+            self.write_index()
+        return changed
+
     def write_index(self) -> Path:
         self.root.mkdir(parents=True, exist_ok=True)
         path = self.root / "index.csv"

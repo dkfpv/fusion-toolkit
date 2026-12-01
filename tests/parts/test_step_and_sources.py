@@ -27,6 +27,33 @@ class StepInfoTests(TempHome):
         self.assertEqual(info["products"], ["Test Block"])
         self.assertEqual(info["bodies"], 1)
 
+    def test_step_size_includes_round_edges(self):
+        # A pin: two circular edges (r = 0.9) 10 mm apart, each with a single vertex on it, plus an
+        # arc of a big circle between existing vertices, which must not count as a whole circle.
+        pin = STEP.split("DATA;")[0] + """DATA;
+#1 = CARTESIAN_POINT('',(0.0,0.0,0.0));
+#2 = CARTESIAN_POINT('',(0.0,0.0,10.0));
+#3 = CARTESIAN_POINT('',(0.9,0.0,0.0));
+#4 = CARTESIAN_POINT('',(0.9,0.0,10.0));
+#5 = DIRECTION('',(0.0,0.0,1.0));
+#6 = DIRECTION('',(1.0,0.0,0.0));
+#7 = AXIS2_PLACEMENT_3D('',#1,#5,#6);
+#8 = AXIS2_PLACEMENT_3D('',#2,#5,#6);
+#9 = CIRCLE('',#7,0.9);
+#10 = CIRCLE('',#8,0.9);
+#11 = VERTEX_POINT('',#3);
+#12 = VERTEX_POINT('',#4);
+#13 = EDGE_CURVE('',#11,#11,#9,.T.);
+#14 = EDGE_CURVE('',#12,#12,#10,.T.);
+#15 = CARTESIAN_POINT('',(0.0,0.0,5.0));
+#16 = AXIS2_PLACEMENT_3D('',#15,#5,#6);
+#17 = CIRCLE('',#16,50.0);
+#18 = EDGE_CURVE('',#11,#12,#17,.T.);
+ENDSEC;
+END-ISO-10303-21;
+"""
+        self.assertEqual(step_info.inspect(self.write("pin.step", pin))["size_mm"], [1.8, 1.8, 10.0])
+
     def test_step_inch_units(self):
         text = STEP.replace("DATA;", "DATA;\n#5 = ( CONVERSION_BASED_UNIT('INCH',#6) );")
         self.assertEqual(step_info.inspect(self.write("i.step", text))["size_mm"], [508.0, 254.0, 127.0])

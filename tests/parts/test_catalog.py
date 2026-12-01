@@ -29,6 +29,17 @@ class LibraryTests(TempHome):
         self.assertEqual(rows[0]["folder"], "connectors/USB C Receptacle")
         self.assertEqual(rows[0]["size_mm"], "20 x 10 x 5")
 
+    def test_remeasure_fixes_stored_sizes(self):
+        lib = Library()
+        part = lib.add_file(self.write("Block.step", STEP))
+        folder = Path(part["folder"])
+        stored = json.loads((folder / "part.json").read_text())
+        stored["size_mm"] = [1.77, 10.3, 0.0]  # measured by an older version
+        (folder / "part.json").write_text(json.dumps(stored))
+        self.assertEqual(lib.remeasure(), [part["id"]])
+        self.assertEqual(lib.get(part["id"])["size_mm"], [20.0, 10.0, 5.0])
+        self.assertEqual(lib.remeasure(), [])
+
     def test_zip_picks_step_and_keeps_extras_and_nested_zip(self):
         inner = io.BytesIO()
         with zipfile.ZipFile(inner, "w") as z:

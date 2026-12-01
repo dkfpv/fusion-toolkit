@@ -10,6 +10,10 @@ from typing import Any
 _NUM = r"([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)"
 _POINT = re.compile(r"#(\d+)\s*=\s*CARTESIAN_POINT\s*\(\s*'[^']*'\s*,\s*\(\s*" + _NUM + r"\s*,\s*" + _NUM + r"\s*,\s*" + _NUM + r"\s*\)\s*\)")
 _VERTEX = re.compile(r"VERTEX_POINT\s*\(\s*'[^']*'\s*,\s*#(\d+)\s*\)")
+_DIRECTION = re.compile(r"#(\d+)\s*=\s*DIRECTION\s*\(\s*'[^']*'\s*,\s*\(\s*" + _NUM + r"\s*,\s*" + _NUM + r"\s*,\s*" + _NUM + r"\s*\)\s*\)")
+_PLACEMENT = re.compile(r"#(\d+)\s*=\s*AXIS2_PLACEMENT_3D\s*\(\s*'[^']*'\s*,\s*#(\d+)\s*,\s*#(\d+)")
+_CIRCLE = re.compile(r"#(\d+)\s*=\s*CIRCLE\s*\(\s*'[^']*'\s*,\s*#(\d+)\s*,\s*" + _NUM + r"\s*\)")
+_EDGE = re.compile(r"EDGE_CURVE\s*\(\s*'[^']*'\s*,\s*#(\d+)\s*,\s*#(\d+)\s*,\s*#(\d+)")
 MAX_PARSE_BYTES = 200 * 1024 * 1024
 
 
@@ -28,8 +32,9 @@ def _box(points: list[tuple[float, float, float]]) -> list[float] | None:
 
 
 def inspect(path: str | Path) -> dict[str, Any]:
-    """Return {'format', 'size_mm': [x, y, z], ...}. The STEP size uses vertex points, so it is a
-    close approximation of the model's bounding box (good enough for sorting and sanity checks)."""
+    """Return {'format', 'size_mm': [x, y, z], ...}. The STEP size uses vertex points plus the extent of
+    circular edges, a close approximation of the model's bounding box (good enough for sorting and
+    sanity checks; free-form curves can still poke out a little)."""
     p = Path(path)
     if p.stat().st_size > MAX_PARSE_BYTES:
         return {"format": p.suffix.lstrip(".").upper(), "size_mm": None, "note": "file too large to inspect"}
@@ -52,12 +57,16 @@ def _step(p: Path) -> dict[str, Any]:
         scale = 1000.0
     vertex_ids = set(_VERTEX.findall(text))
     pts, every = [], []
+    by_id: dict[str, tuple[float, float, float]] = {}
     for m in _POINT.finditer(text):
         xyz = tuple(float(m.group(i)) * scale for i in (2, 3, 4))
         if all(abs(v) < 1e5 for v in xyz):
+            by_id[m.group(1)] = xyz
             every.append(xyz)
             if m.group(1) in vertex_ids:
                 pts.append(xyz)
+    if pts:
+        pts += _circle_extents(text, by_id, scale)
     products = []
     for m in re.finditer(r"PRODUCT\s*\(\s*'([^']*)'\s*,\s*'([^']*)'", text):
         label = (m.group(2) or m.group(1)).strip()
@@ -71,6 +80,30 @@ def _step(p: Path) -> dict[str, Any]:
         "bodies": len(re.findall(r"MANIFOLD_SOLID_BREP\s*\(", text)),
         "originating_system": origin.group(1) if origin else None,
     }
+
+
+def _circle_extents(text: str, points: dict[str, tuple[float, float, float]], scale: float) -> list[tuple[float, float, float]]:
+    """Round parts have few vertices (one per circular edge), so add the extent of every full circle
+    (an edge that starts and ends on the same vertex; an arc's ends are vertices already). Along
+    world axis i a circle reaches r * sqrt(1 - n_i^2) from its centre, n being its normal."""
+    closed = {m.group(3) for m in _EDGE.finditer(text) if m.group(1) == m.group(2)}
+    directions = {m.group(1): tuple(float(m.group(i)) for i in (2, 3, 4)) for m in _DIRECTION.finditer(text)}
+    placements = {m.group(1): (m.group(2), m.group(3)) for m in _PLACEMENT.finditer(text)}
+    out: list[tuple[float, float, float]] = []
+    for m in _CIRCLE.finditer(text):
+        if m.group(1) not in closed:
+            continue
+        placement = placements.get(m.group(2))
+        centre = points.get(placement[0]) if placement else None
+        normal = directions.get(placement[1]) if placement else None
+        if not centre or not normal:
+            continue
+        length = sum(v * v for v in normal) ** 0.5 or 1.0
+        r = abs(float(m.group(3))) * scale
+        reach = [r * max(0.0, 1 - (v / length) ** 2) ** 0.5 for v in normal]
+        out.append(tuple(c - d for c, d in zip(centre, reach)))
+        out.append(tuple(c + d for c, d in zip(centre, reach)))
+    return out
 
 
 def _stl(p: Path) -> dict[str, Any]:
