@@ -28,7 +28,8 @@ def _out(data: Any, as_json: bool) -> None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="fusion-parts", description="Local 3D parts library for Autodesk Fusion.")
     ap.add_argument("--json", action="store_true", help="machine-readable output")
-    ap.add_argument("--library", help="library folder (default: from settings)")
+    ap.add_argument("--library", help="library folder (default: the shared library from settings)")
+    ap.add_argument("--project", help="use the library linked to this Fusion project (see 'projects')")
     ap.add_argument("--version", action="version", version=__version__)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -65,8 +66,19 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--cloud-project")
     s.add_argument("--browser-mode", choices=["auto", "manual"])
     sub.add_parser("status", help="check the library and the Fusion add-in")
+    sub.add_parser("projects", help="Fusion projects linked to a library on this computer")
 
     args = ap.parse_args(argv)
+    if args.project and args.library:
+        ap.error("use either --project or --library")
+    if args.project:
+        linked = config.project_by_name(args.project)
+        if not linked:
+            names = ", ".join(sorted(e["name"] for e in (config.load().get("project_libraries") or {}).values())) or "none"
+            print(f"No library is linked to the Fusion project '{args.project}' on this computer (linked: {names}). "
+                  "Open a design from that project and pick its library in the Parts Library panel.", file=sys.stderr)
+            return 2
+        args.library = linked["path"]
     lib = Library(args.library)
     try:
         if args.cmd == "add":
@@ -99,6 +111,11 @@ def main(argv: list[str] | None = None) -> int:
             result = dict(step_info.inspect(args.file), sha256=step_info.sha256_file(args.file))
         elif args.cmd == "reindex":
             result = {"ok": True, "remeasured": lib.remeasure(), "index": str(lib.write_index())}
+        elif args.cmd == "projects":
+            links = config.load().get("project_libraries") or {}
+            result = {"ok": True, "shared_library": str(Library().root),
+                      "projects": [dict(entry, id=pid, library_name=Library(entry["path"]).name)
+                                   for pid, entry in sorted(links.items(), key=lambda kv: kv[1].get("name", ""))]}
         elif args.cmd == "settings":
             updates = {k: v for k, v in (("library_path", args.library_path), ("cloud_project", args.cloud_project),
                                          ("browser_mode", args.browser_mode)) if v}

@@ -36,6 +36,9 @@ input[type=checkbox]{accent-color:#12659b;margin:0}
 details.card summary{cursor:pointer;font-weight:600}details.card[open] summary{margin-bottom:4px}
 #portals{display:flex;gap:6px;flex-wrap:wrap}
 #libpath{overflow-wrap:anywhere;font-size:12px;color:#5b6d79;flex:1;align-self:center}
+#libcard{padding:10px 14px}#libcard .head{align-items:center}#libname{font-weight:600}#libmeta{overflow-wrap:anywhere;margin-top:2px}
+#setup{border-color:#9cc3de;background:#f3f8fc}#setup p{margin:4px 0 0}
+.tag.shared{border-color:#c9dcea;background:#eef5fb;color:#12659b}
 </style></head><body>
 <h1>Parts Library</h1>
 <p class="lead">Download a part once, insert it into any design.</p>
@@ -46,6 +49,18 @@ details.card summary{cursor:pointer;font-weight:600}details.card[open] summary{m
 <ol><li>In Fusion, open <strong>Utilities → Add-Ins → Scripts and Add-Ins</strong>.</li>
 <li>Start <strong>FusionPartsLibrary</strong> (restart it if it is already running).</li>
 <li>Choose <strong>Parts Library</strong> from the Add-Ins toolbar.</li></ol>
+</div>
+
+<div class="card" id="libcard">
+  <div class="head"><span><span class="muted">Library </span><span id="libname"></span></span><button id="libChange" class="small">Change…</button></div>
+  <div id="libmeta" class="muted"></div>
+</div>
+
+<div class="card" id="setup" hidden>
+  <strong id="setupTitle">This project has no parts library yet</strong>
+  <p class="muted">New parts for this project go to its library. Parts in the shared library stay available and can be copied in.</p>
+  <div class="actions"><button id="useShared">Use shared library</button><button id="chooseFolder">Choose folder…</button><button id="newLibrary" class="primary">New library…</button></div>
+  <div class="actions" id="setupCancelRow" hidden><button id="setupCancel" class="small">Cancel</button></div>
 </div>
 
 <div class="card">
@@ -69,7 +84,7 @@ details.card summary{cursor:pointer;font-weight:600}details.card[open] summary{m
 
 <details class="card"><summary>Settings and sign-in</summary>
   <div class="field"><label>Sign in once to download from (kept for future downloads)</label><div id="portals"></div></div>
-  <div class="field"><label>Library folder</label><div class="pair"><span id="libpath"></span><button id="chooseLib" class="small">Change…</button><button id="revealLib" class="small">Open</button></div></div>
+  <div class="field"><label>Shared library folder (used by designs without a project library)</label><div class="pair"><span id="libpath"></span><button id="chooseLib" class="small">Change…</button><button id="revealLib" class="small">Open</button></div></div>
   <div class="field"><label for="cloudProject">Fusion cloud project for “Also save to Fusion cloud”</label><input id="cloudProject"></div>
   <div class="field"><label for="browserMode">GrabCAD / TraceParts downloads</label>
   <select id="browserMode"><option value="auto">Download window (clicks Download for you)</option><option value="manual">My normal browser (I click Download)</option></select></div>
@@ -115,18 +130,22 @@ function renderList(){
   if(!parts.length){list.append(el('div',state.parts.length?'No matches.':'Your library is empty. Add a part above.','empty'));return}
   for(const p of parts){
     const row=el('div',null,'part');const title=el('div',p.name,'pname');
+    const ref={id:p.id};if(p.library)ref.library=p.library;  // act on the library the part lives in
+    if(p.shared)title.append(el('span','shared','tag shared'));
     if(p.fusion_cloud&&p.fusion_cloud.data_file_id)title.append(el('span','cloud','tag'));
     row.append(title,el('div',[p.category,p.mpn||p.id,p.manufacturer,p.package,size(p)].filter(Boolean).join(' · '),'pmeta'));
     const a=el('div',null,'pactions');
-    a.append(btn('Insert',()=>{status('Inserting '+p.name+'…','running');send('insert',{id:p.id})},'small primary'),
-             btn('Open',()=>send('open',{id:p.id}),'small'),btn('Show file',()=>send('reveal',{id:p.id}),'small'));
-    if(!(p.fusion_cloud&&p.fusion_cloud.data_file_id))a.append(btn('Save to cloud',()=>{status('Saving '+p.name+' to the Fusion cloud…','running');send('cloud',{id:p.id})},'small'));
-    const rm=btn('Remove',()=>{if(rm.dataset.armed){send('remove',{id:p.id})}else{rm.dataset.armed='1';rm.textContent='Click again to remove';rm.className='small remove armed'}},'small remove');a.append(rm);
+    a.append(btn('Insert',()=>{status('Inserting '+p.name+'…','running');send('insert',ref)},'small primary'));
+    if(p.shared&&state.project&&!state.project_setup)a.append(btn('Copy to project',()=>send('copy_to_project',ref),'small'));
+    a.append(btn('Open',()=>send('open',ref),'small'),btn('Show file',()=>send('reveal',ref),'small'));
+    if(!(p.fusion_cloud&&p.fusion_cloud.data_file_id))a.append(btn('Save to cloud',()=>{status('Saving '+p.name+' to the Fusion cloud…','running');send('cloud',ref)},'small'));
+    const rm=btn('Remove',()=>{if(rm.dataset.armed){send('remove',ref)}else{rm.dataset.armed='1';rm.textContent='Click again to remove';rm.className='small remove armed'}},'small remove');a.append(rm);
     row.append(a);list.append(row);
   }
 }
 function render(s){
-  state=Object.assign({parts:[],categories:[],settings:{},portals:[]},s);$('libpath').textContent=state.library||'';
+  state=Object.assign({parts:[],categories:[],settings:{},portals:[]},s);$('libpath').textContent=state.shared_library||state.library||'';
+  renderLibrary();
   const cats=$('categories');cats.replaceChildren();for(const c of state.categories){const o=el('option');o.value=c;cats.append(o)}
   if(document.activeElement!==$('cloudProject'))$('cloudProject').value=state.settings.cloud_project||'';
   $('browserMode').value=state.settings.browser_mode||'auto';
@@ -136,6 +155,17 @@ function render(s){
   if(job&&job.message)status(job.message,job.state||'info');
   renderList();
 }
+let changing=false;  // "Change…" reopens the setup card for a project that already has a library
+function renderLibrary(){
+  const pr=state.project,setup=!!(pr&&(state.project_setup||changing));
+  const shared=!pr||state.library===state.shared_library;
+  $('libname').textContent=shared?'Shared library':(state.library_name||'Project library');
+  $('libmeta').textContent=(pr?'Project '+pr.name+' · ':'Unsaved design · ')+(state.library||'');
+  $('libChange').hidden=!pr||setup;
+  $('setup').hidden=!setup;$('setupCancelRow').hidden=!changing;
+  $('setupTitle').textContent=pr?(changing?'Change the parts library of '+pr.name:pr.name+' has no parts library yet'):'';
+}
+function linkProject(mode){send('project_library',{mode}).then(r=>{if(r&&r.message!=='Cancelled.'){changing=false;renderLibrary()}})}
 function addPayload(extra={}){return {name:$('name').value.trim(),category:$('category').value.trim(),insert:$('insert').checked,cloud:$('cloud').checked,...extra}}
 $('add').onclick=async()=>{const source=$('source').value.trim();if(!source){status('Paste a part number, a link or a file path first.','failed');$('source').focus&&$('source').focus();return}
   status('Starting…','running');const r=await send('add',addPayload({source}));if(r){$('source').value='';$('name').value='';$('hint').textContent=describe('')||$('hint').dataset.idle}};
@@ -144,7 +174,9 @@ $('hint').dataset.idle=$('hint').textContent;
 $('source').oninput=()=>{$('hint').textContent=describe($('source').value)||$('hint').dataset.idle};
 $('addFile').onclick=()=>send('add_file',addPayload());
 $('search').oninput=renderList;
-$('chooseLib').onclick=()=>send('choose_library');$('revealLib').onclick=()=>send('reveal_library');
+$('chooseLib').onclick=()=>send('choose_library');
+$('libChange').onclick=()=>{changing=true;renderLibrary()};$('setupCancel').onclick=()=>{changing=false;renderLibrary()};
+$('useShared').onclick=()=>linkProject('shared');$('chooseFolder').onclick=()=>linkProject('choose');$('newLibrary').onclick=()=>linkProject('new');$('revealLib').onclick=()=>send('reveal_library');
 $('saveSettings').onclick=()=>send('settings',{cloud_project:$('cloudProject').value.trim(),browser_mode:$('browserMode').value}).then(r=>r&&status('Settings saved.','done'));
 window.fusionJavaScriptHandler={handle(action,data){try{if(action==='state')render(JSON.parse(data))}catch(e){status(e.message,'failed')}return 'OK'}};
 // Fusion injects window.adsk after the page has started; wait for it (like the KiCad panel) before giving up.

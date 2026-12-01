@@ -9,6 +9,11 @@ The add-in supplies a small ``host`` object:
     host.save_to_cloud(part, project) -> fusion_ops.save_to_cloud(...)
     host.pick_file() / host.pick_folder() -> path or None (main thread)
     host.reveal(path)        -> show a file/folder in Finder/Explorer
+    host.active_project()    -> {"id", "name"} of the active design's Fusion project, or None (main thread)
+
+Libraries: the *shared* library is the folder in settings. A Fusion project can be linked (per computer)
+to its own folder; while a design from that project is active, new parts go there and the panel lists
+the project's parts followed by the shared ones, which can be copied into the project.
 """
 from __future__ import annotations
 
@@ -22,7 +27,9 @@ from . import browser, config
 from .catalog import Library
 
 PANEL_ACTIONS = {"state", "add", "add_file", "insert", "open", "cloud", "reveal", "reveal_library", "remove",
-                 "edit", "login", "settings", "choose_library"}
+                 "edit", "login", "settings", "choose_library", "project_library", "copy_to_project"}
+PART_FIELDS = ("id", "name", "category", "manufacturer", "mpn", "package", "supplier", "size_mm", "model",
+               "fusion_cloud", "folder", "model_sha256")
 
 
 class Service:
@@ -30,22 +37,49 @@ class Service:
         self.host = host
         self._root = library_root
         self.job: dict[str, Any] | None = None
+        self.project: dict[str, str] | None = None  # active design's Fusion project, refreshed on the main thread
         self._lock = threading.Lock()
 
     # ---------- helpers ----------
-    def library(self) -> Library:
+    def refresh_project(self) -> dict[str, str] | None:
+        """Read the active design's project (main thread only; worker threads use the cached value)."""
+        try:
+            self.project = getattr(self.host, "active_project", lambda: None)() or None
+        except Exception:
+            self.project = None
+        return self.project
+
+    def shared(self) -> Library:
         return Library(self._root)
 
+    def project_link(self) -> dict[str, str] | None:
+        return config.project_library(self.project["id"]) if self.project else None
+
+    def library(self) -> Library:
+        """Where new parts go: the active project's library if it has one, else the shared library."""
+        link = self.project_link()
+        return Library(link["path"]) if link else self.shared()
+
     def state(self, query: str = "") -> dict[str, Any]:
-        lib = self.library()
+        lib, shared = self.library(), self.shared()
         cfg = config.load()
+        own = [dict({k: p.get(k) for k in PART_FIELDS}, library=str(lib.root), shared=False)
+               for p in lib.parts(query or None)]
+        parts = list(own)
+        if shared.root != lib.root:  # project library: the shared parts follow (identical models only once)
+            seen = {p.get("model_sha256") for p in own if p.get("model_sha256")}
+            parts += [dict({k: p.get(k) for k in PART_FIELDS}, library=str(shared.root), shared=True)
+                      for p in shared.parts(query or None) if p.get("model_sha256") not in seen]
+        link = self.project_link()
         return {
             "ok": True,
             "library": str(lib.root),
-            "parts": [{k: p.get(k) for k in ("id", "name", "category", "manufacturer", "mpn", "package",
-                                             "supplier", "size_mm", "model", "fusion_cloud", "folder")}
-                      for p in lib.parts(query or None)],
-            "categories": lib.categories(),
+            "library_name": lib.name,
+            "shared_library": str(shared.root),
+            "project": self.project,
+            "project_setup": bool(self.project and not link),  # a project without a library yet
+            "parts": parts,
+            "categories": sorted(set(lib.categories()) | ({p["category"] for p in parts if p.get("category")})),
             "settings": {k: cfg[k] for k in ("cloud_project", "browser_mode")},
             "portals": sorted(browser.PORTALS),
             "job": self.job,
@@ -84,6 +118,8 @@ class Service:
         if action not in PANEL_ACTIONS | {"status", "list", "get"}:
             raise ValueError(f"Unknown action: {action}")
         if action in ("state", "status"):
+            if action == "state":
+                self.refresh_project()
             return self.state(str(data.get("query") or ""))
         if action == "list":
             return {"ok": True, "parts": self.library().parts(data.get("query"), data.get("category"))}
@@ -96,7 +132,8 @@ class Service:
             data = dict(data, source=path)
             action = "add"
         if action == "add":
-            return self._start(self._add_job, data)
+            # Fix the target now (the project may change while the download runs).
+            return self._start(self._add_job, dict(data, library=data.get("library") or str(self.library().root)))
         if action == "login":
             return self._start(self._login_job, data)
         if action == "insert":
@@ -110,30 +147,64 @@ class Service:
             self.host.reveal(part.get("model_path") or part["folder"])
             return {"ok": True}
         if action == "reveal_library":
-            lib = self.library()
+            lib = self._library_for(data)
             lib.root.mkdir(parents=True, exist_ok=True)
             self.host.reveal(str(lib.root))
             return {"ok": True}
         if action == "remove":
-            result = self.library().remove(str(data.get("id")))
+            result = self._library_for(data).remove(str(data.get("id")))
             self._publish()
             return dict(result, message=f"Moved {result['id']} to the library's .trash folder.")
         if action == "edit":
             fields = {k: data.get(k) for k in ("name", "category", "manufacturer", "mpn", "package", "description")}
-            part = self.library().update(str(data.get("id")), **fields)
+            part = self._library_for(data).update(str(data.get("id")), **fields)
             self._publish()
             return {"ok": True, "part": part, "message": f"Saved {part['name']}."}
         if action == "settings":
             cfg = config.save({k: data[k] for k in ("cloud_project", "browser_mode", "library_path") if data.get(k)})
             self._publish()
             return {"ok": True, "settings": cfg}
-        if action == "choose_library":
+        if action == "choose_library":  # the shared library
             folder = self.host.pick_folder()
             if folder:
                 config.save({"library_path": folder})
                 self._publish()
             return {"ok": True}
+        if action == "project_library":
+            return self._link_project(str(data.get("mode") or "choose"))
+        if action == "copy_to_project":
+            if not self.project_link():
+                raise ValueError("Open a design from a project with its own library first.")
+            source = self._library_for(data)
+            copied = self.library().copy_in(source.get(str(data.get("id"))))
+            self._publish()
+            verb = "is already in" if copied.get("duplicate") else "copied to"
+            return {"ok": True, "part": copied, "message": f"{copied['name']} {verb} {self.library().name}."}
         raise ValueError(action)
+
+    def _link_project(self, mode: str) -> dict[str, Any]:
+        """Give the active project a library: the shared one, an existing folder, or a new folder."""
+        project = self.refresh_project()
+        if not project:
+            raise ValueError("Save the design to a Fusion project first; unsaved designs use the shared library.")
+        if mode == "shared":
+            folder = self.shared().root
+        else:
+            picked = self.host.pick_folder()
+            if not picked:
+                return {"ok": True, "message": "Cancelled."}
+            folder = Path(picked)
+            if mode == "new":
+                from .catalog import slug
+                base = folder / f"{slug(project['name'], keep_spaces=True) or 'Project'} Parts"
+                folder, n = base, 2
+                while folder.exists():
+                    folder, n = base.with_name(f"{base.name} ({n})"), n + 1
+        lib = Library(folder).init(project["name"] if mode == "new" else None)
+        config.link_project(project["id"], project["name"], lib.root)
+        self._publish()
+        return {"ok": True, "library": str(lib.root),
+                "message": f"{project['name']} now uses the library \u201c{lib.name}\u201d ({lib.root})."}
 
     # ---------- background jobs ----------
     def _start(self, target: Any, data: dict[str, Any]) -> dict[str, Any]:
@@ -153,7 +224,7 @@ class Service:
 
     def _add_job(self, data: dict[str, Any]) -> None:
         source = str(data.get("source") or "").strip()
-        lib = self.library()
+        lib = Library(data["library"]) if data.get("library") else self.library()  # created on first add
         part = lib.add(
             source,
             name=(data.get("name") or "").strip() or None,
@@ -164,7 +235,7 @@ class Service:
         messages = [("Already in the library: " if part.get("duplicate") else "Added ") + f"{part['name']} ({part['id']})."]
         if data.get("cloud"):
             self._set_job(message="Saving to the Fusion cloud…")
-            res = self.host.run_on_main(lambda: self._cloud(part))
+            res = self.host.run_on_main(lambda: self._cloud(part, lib))
             messages.append(res.get("message", ""))
             part = lib.get(part["id"])
         if data.get("insert"):

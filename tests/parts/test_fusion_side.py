@@ -41,7 +41,8 @@ class Occurrences(list):
 
 def fake_adsk():
     core, fusion = types.ModuleType("adsk.core"), types.ModuleType("adsk.fusion")
-    for name in ("CustomEventHandler", "HTMLEventHandler", "CommandCreatedEventHandler", "CommandEventHandler"):
+    for name in ("CustomEventHandler", "HTMLEventHandler", "CommandCreatedEventHandler", "CommandEventHandler",
+                 "DocumentEventHandler"):
         setattr(core, name, object)
     core.Matrix3D = types.SimpleNamespace(create=lambda: "I")
     core.DialogResults = types.SimpleNamespace(DialogOK=1)
@@ -161,6 +162,20 @@ class AddinTests(TempHome):
                                      headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=5) as r:
             self.assertTrue(json.loads(r.read())["ok"])
+
+    def test_follows_the_active_designs_project(self):
+        project = types.SimpleNamespace(id="urn:project:robot", name="Robot Arm")
+        self.app.activeDocument = types.SimpleNamespace(isSaved=True, dataFile=types.SimpleNamespace(parentProject=project))
+        self.assertEqual(self.addin._Host().active_project(), {"id": "urn:project:robot", "name": "Robot Arm"})
+        # Switching designs fires documentActivated; the handler re-reads the project.
+        activated = self.app.documentActivated.add.call_args.args[0]
+        activated.notify(None)
+        self.assertEqual(self.addin._service.project["name"], "Robot Arm")
+        self.app.activeDocument = types.SimpleNamespace(isSaved=False, dataFile=None)
+        activated.notify(None)
+        self.assertIsNone(self.addin._service.project)
+        self.addin.stop({})
+        self.app.documentActivated.remove.assert_called_once_with(activated)
 
     def test_palette_and_bridge(self):
         from fusion_parts import config

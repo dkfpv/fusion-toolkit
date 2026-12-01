@@ -12,7 +12,12 @@ class FakeHost:
     def __init__(self):
         self.published, self.inserted, self.revealed = [], [], []
         self.file = None
+        self.folder = None
+        self.project = None
         self.main_calls = 0
+
+    def active_project(self):
+        return self.project
 
     def run_on_main(self, fn):
         self.main_calls += 1
@@ -36,7 +41,7 @@ class FakeHost:
         return self.file
 
     def pick_folder(self):
-        return None
+        return self.folder
 
     def reveal(self, path):
         self.revealed.append(path)
@@ -118,6 +123,95 @@ class ServiceTests(TempHome):
     def test_settings(self):
         self.svc.handle("settings", {"cloud_project": "Shared Parts", "browser_mode": "manual", "bogus": 1})
         self.assertEqual(self.svc.state()["settings"], {"cloud_project": "Shared Parts", "browser_mode": "manual"})
+
+
+class ProjectLibraryTests(TempHome):
+    def setUp(self):
+        super().setUp()
+        self.host = FakeHost()
+        self.svc = service.Service(self.host)
+        Library().add_file(self.write("Shared Nut.step", STEP))  # one part in the shared library
+        self.host.project = {"id": "urn:project:robot", "name": "Robot Arm"}
+
+    def add(self, name, content=STEP):
+        self.svc.handle("add", {"source": str(self.write(name, content)), "insert": False})
+        return wait(self.svc)
+
+    def test_project_without_library_asks_for_setup_and_shows_shared_parts(self):
+        state = self.svc.handle("state")
+        self.assertTrue(state["project_setup"])
+        self.assertEqual(state["project"]["name"], "Robot Arm")
+        self.assertEqual(state["library"], str(self.library_root.resolve()))
+        self.assertEqual([p["name"] for p in state["parts"]], ["Shared Nut"])
+
+    def test_new_project_library_takes_new_parts_and_lists_shared_after(self):
+        self.host.folder = str(self.tmp / "projects")
+        res = self.svc.handle("project_library", {"mode": "new"})
+        project_lib = self.tmp / "projects" / "Robot Arm Parts"
+        self.assertEqual(res["library"], str(project_lib.resolve()))
+        self.assertEqual(Library(project_lib).name, "Robot Arm")
+        self.add("Servo.step", STEP.replace("Test Block", "Servo"))
+        state = self.svc.handle("state")
+        self.assertFalse(state["project_setup"])
+        self.assertEqual(state["library_name"], "Robot Arm")
+        self.assertEqual([(p["name"], p["shared"]) for p in state["parts"]], [("Servo", False), ("Shared Nut", True)])
+        self.assertEqual(state["parts"][1]["library"], str(self.library_root.resolve()))
+        self.assertEqual([p["name"] for p in Library(project_lib).parts()], ["Servo"])
+
+    def test_identical_models_are_listed_once(self):
+        self.host.folder = str(self.tmp / "existing")
+        self.svc.handle("project_library", {"mode": "choose"})
+        nut = Library().get("SHARED_NUT")
+        self.svc.handle("copy_to_project", {"id": nut["id"], "library": str(self.library_root)})
+        names = [(p["name"], p["shared"]) for p in self.svc.handle("state")["parts"]]
+        self.assertEqual(names, [("Shared Nut", False)])
+
+    def test_copy_to_project_copies_files_once(self):
+        self.host.folder = str(self.tmp / "existing")
+        self.svc.handle("project_library", {"mode": "choose"})
+        res = self.svc.handle("copy_to_project", {"id": "SHARED_NUT", "library": str(self.library_root)})
+        self.assertIn("copied to", res["message"])
+        copied = Library(self.tmp / "existing").get("SHARED_NUT")
+        self.assertTrue(copied["model_path"].endswith("Shared_Nut.step"))
+        again = self.svc.handle("copy_to_project", {"id": "SHARED_NUT", "library": str(self.library_root)})
+        self.assertIn("already in", again["message"])
+        self.assertEqual(len(Library(self.tmp / "existing").parts()), 1)
+        self.assertEqual(len(Library().parts()), 1, "the shared part stays where it was")
+
+    def test_use_shared_library_and_part_actions_follow_the_part(self):
+        self.svc.handle("project_library", {"mode": "shared"})
+        state = self.svc.handle("state")
+        self.assertFalse(state["project_setup"])
+        self.assertEqual(state["library"], str(self.library_root.resolve()))
+        self.assertEqual([p["shared"] for p in state["parts"]], [False])
+        # A part in another library is inserted from that library.
+        other = self.tmp / "other"
+        Library(other).add_file(self.write("Bracket.step", STEP.replace("Test Block", "Bracket")))
+        self.svc.handle("insert", {"id": "BRACKET", "library": str(other)})
+        self.assertEqual(self.host.inserted, ["BRACKET"])
+
+    def test_cancelled_folder_choice_changes_nothing_and_unsaved_designs_use_shared(self):
+        self.assertEqual(self.svc.handle("project_library", {"mode": "choose"})["message"], "Cancelled.")
+        self.assertTrue(self.svc.handle("state")["project_setup"])
+        self.host.project = None
+        state = self.svc.handle("state")
+        self.assertFalse(state["project_setup"])
+        with self.assertRaisesRegex(ValueError, "Save the design to a Fusion project"):
+            self.svc.handle("project_library", {"mode": "shared"})
+        with self.assertRaisesRegex(ValueError, "own library"):
+            self.svc.handle("copy_to_project", {"id": "SHARED_NUT"})
+
+    def test_switching_projects_switches_libraries(self):
+        self.host.folder = str(self.tmp / "robot")
+        self.svc.handle("project_library", {"mode": "choose"})
+        self.host.project = {"id": "urn:project:drone", "name": "Drone"}
+        self.host.folder = str(self.tmp / "drone")
+        self.svc.handle("project_library", {"mode": "choose"})
+        self.add("Prop.step", STEP.replace("Test Block", "Prop"))
+        self.host.project = {"id": "urn:project:robot", "name": "Robot Arm"}
+        self.assertEqual(self.svc.handle("state")["library"], str((self.tmp / "robot").resolve()))
+        self.assertEqual(Library(self.tmp / "robot").parts(), [])
+        self.assertEqual([p["name"] for p in Library(self.tmp / "drone").parts()], ["Prop"])
 
 
 if __name__ == "__main__":

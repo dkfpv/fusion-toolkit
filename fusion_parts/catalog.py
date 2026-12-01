@@ -116,6 +116,22 @@ class Library:
             raise KeyError(f"No part '{part_id}' in {self.root}")
         return matches[0]
 
+    @property
+    def name(self) -> str:
+        """Display name from library.json (shared by everyone using the folder), else the folder name."""
+        try:
+            return str(json.loads((self.root / "library.json").read_text(encoding="utf-8")).get("name") or self.root.name)
+        except (OSError, ValueError):
+            return self.root.name
+
+    def init(self, name: str | None = None) -> "Library":
+        """Create the folder and its library.json (kept if it exists)."""
+        self.root.mkdir(parents=True, exist_ok=True)
+        marker = self.root / "library.json"
+        if not marker.exists():
+            _write_json(marker, {"name": name or self.root.name, "format": 1})
+        return self
+
     def categories(self) -> list[str]:
         found = {str(p.get("category")) for p in self.parts() if p.get("category")}
         return sorted(found | set(config.CATEGORIES))
@@ -211,6 +227,26 @@ class Library:
                 meta["tags"] = tags
             return self.add_file(fetched.path, name=name, category=category, part_id=part_id, meta=meta,
                                  source=fetched.origin, allow_duplicate=allow_duplicate)
+
+    def copy_in(self, part: dict[str, Any]) -> dict[str, Any]:
+        """Copy a part (with its files) from another library; an identical model already here is returned
+        with duplicate=True instead."""
+        for existing in self.parts():
+            if part.get("model_sha256") and existing.get("model_sha256") == part["model_sha256"]:
+                return dict(existing, duplicate=True)
+        source = Path(part["folder"])
+        record = {k: v for k, v in part.items() if k not in ("folder", "model_path", "duplicate", "library", "shared")}
+        if any(str(p.get("id", "")).lower() == str(record.get("id", "")).lower() for p in self.parts()):
+            record["id"] = f"{record['id']}-{str(part.get('model_sha256') or '')[:6].upper()}"
+        folder = self.root / str(record.get("category") or "uncategorized") / source.name
+        n = 2
+        while folder.exists():
+            folder = folder.with_name(f"{source.name.rsplit(' (', 1)[0]} ({n})")
+            n += 1
+        shutil.copytree(source, folder)
+        _write_json(folder / "part.json", record)
+        self.write_index()
+        return dict(record, folder=str(folder), model_path=str(folder / str(record.get("model") or "")))
 
     def update(self, part_id: str, **fields: Any) -> dict[str, Any]:
         """Edit metadata. Changing name or category moves the folder accordingly."""

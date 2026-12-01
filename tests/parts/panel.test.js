@@ -76,6 +76,49 @@ function setup(withHost = true, injectAfterTicks = null) {
   assert.match(hint('latest'), /newest CAD/);
   assert.match(hint(''), /LCSC\/JLC numbers/);
 
+  // Projects: a project without a library shows the setup card; its buttons link a library.
+  const proj = setup();
+  const base = {categories: [], settings: {}, portals: [], job: null};
+  proj.render({...base, project: {id: 'urn:p1', name: 'Robot Arm'}, project_setup: true,
+               library: '/shared', shared_library: '/shared', library_name: 'Fusion Parts Library',
+               parts: [{id: 'NUT', name: 'Nut', library: '/shared', shared: false}]});
+  assert.equal(proj.$('setup').hidden, false);
+  assert.match(proj.$('setupTitle').textContent, /Robot Arm has no parts library yet/);
+  assert.equal(proj.$('libChange').hidden, true);
+  for (const [button, mode] of [['useShared', 'shared'], ['chooseFolder', 'choose'], ['newLibrary', 'new']]) {
+    proj.$(button).onclick();
+    assert.deepEqual(proj.sent.at(-1), {action: 'project_library', data: {mode}});
+  }
+  // A project library: name and path in the bar, shared parts tagged and copyable, actions name their library.
+  proj.render({...base, project: {id: 'urn:p1', name: 'Robot Arm'}, project_setup: false,
+               library: '/robot/parts', shared_library: '/shared', library_name: 'Robot Arm',
+               parts: [{id: 'SERVO', name: 'Servo', library: '/robot/parts', shared: false},
+                       {id: 'NUT', name: 'Nut', library: '/shared', shared: true}]});
+  assert.equal(proj.$('setup').hidden, true);
+  assert.equal(proj.$('libname').textContent, 'Robot Arm');
+  assert.equal(proj.$('libmeta').textContent, 'Project Robot Arm · /robot/parts');
+  const [servo, nut] = proj.$('list').children;
+  assert.equal(servo.children[0].children.length, 0, 'project parts carry no shared tag');
+  assert.equal(nut.children[0].children[0].textContent, 'shared');
+  const nutButtons = nut.children[2].children.map(b => b.textContent);
+  assert.deepEqual(nutButtons.slice(0, 2), ['Insert', 'Copy to project']);
+  assert.equal(servo.children[2].children.some(b => b.textContent === 'Copy to project'), false);
+  nut.children[2].children[1].onclick();
+  assert.deepEqual(proj.sent.at(-1), {action: 'copy_to_project', data: {id: 'NUT', library: '/shared'}});
+  nut.children[2].children[0].onclick();
+  assert.deepEqual(proj.sent.at(-1), {action: 'insert', data: {id: 'NUT', library: '/shared'}});
+  // Change… reopens the choices for this project; Cancel closes them.
+  proj.$('libChange').onclick();
+  assert.equal(proj.$('setup').hidden, false);
+  assert.match(proj.$('setupTitle').textContent, /Change the parts library of Robot Arm/);
+  proj.$('setupCancel').onclick();
+  assert.equal(proj.$('setup').hidden, true);
+  // An unsaved design: shared library, no setup.
+  proj.render({...base, project: null, project_setup: false, library: '/shared', shared_library: '/shared', parts: []});
+  assert.equal(proj.$('libname').textContent, 'Shared library');
+  assert.match(proj.$('libmeta').textContent, /^Unsaved design/);
+  assert.equal(proj.$('setup').hidden, true);
+
   // Fusion injects window.adsk after the page script starts: the panel waits and then loads its state.
   const late = setup(false, 3);
   await Promise.resolve();
@@ -85,5 +128,5 @@ function setup(withHost = true, injectAfterTicks = null) {
   const preview = setup(false);
   assert.equal(preview.$('preview').hidden, false);
   assert.equal(preview.sent.length, 0);
-  console.log('Parts panel: rendering, escaping, search, actions, two-click remove, job state, source hints, late Fusion bridge, browser preview OK');
+  console.log('Parts panel: rendering, escaping, search, actions, two-click remove, job state, source hints, project libraries, late Fusion bridge, browser preview OK');
 })().catch(e => { console.error(e); process.exit(1); });

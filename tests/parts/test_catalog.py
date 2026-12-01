@@ -185,5 +185,34 @@ class CliTests(TempHome):
         self.assertEqual(out["settings"]["browser_mode"], "manual")
 
 
+class ProjectCliTests(TempHome):
+    def run_cli(self, *argv):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = cli.main(["--json", *argv])
+        return code, out.getvalue()
+
+    def test_project_option_uses_the_linked_library(self):
+        from fusion_parts import config
+        robot = self.tmp / "robot-parts"
+        Library(robot).init("Robot Arm")
+        config.link_project("urn:p1", "Robot Arm", robot)
+        code, out = self.run_cli("--project", "robot arm", "add", str(self.write("Servo.step", STEP)))
+        self.assertEqual(code, 0, out)
+        self.assertEqual([p["name"] for p in Library(robot).parts()], ["Servo"])
+        self.assertEqual(Library().parts(), [], "the shared library is untouched")
+        code, out = self.run_cli("projects")
+        projects = json.loads(out)["projects"]
+        self.assertEqual([(p["name"], p["library_name"]) for p in projects], [("Robot Arm", "Robot Arm")])
+
+    def test_unknown_project_is_an_error(self):
+        from contextlib import redirect_stderr
+        err = io.StringIO()
+        with redirect_stderr(err):
+            code, _ = self.run_cli("--project", "Nope", "list")
+        self.assertEqual(code, 2)
+        self.assertIn("No library is linked to the Fusion project 'Nope'", err.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

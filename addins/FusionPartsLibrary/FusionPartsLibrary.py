@@ -89,6 +89,13 @@ class _Host:
         dialog.title = "Choose where the parts library lives"
         return dialog.folder if dialog.showDialog() == adsk.core.DialogResults.DialogOK else None
 
+    def active_project(self):
+        """The active design's Fusion project; None for unsaved designs (they have no data file yet)."""
+        doc = _app.activeDocument
+        data_file = doc.dataFile if doc and doc.isSaved else None
+        project = data_file.parentProject if data_file else None
+        return {"id": project.id, "name": project.name} if project else None
+
     def reveal(self, path):
         if sys.platform == "darwin":
             subprocess.Popen(["open", "-R", path] if os.path.isfile(path) else ["open", path])
@@ -115,6 +122,21 @@ class _MainThreadEvent(adsk.core.CustomEventHandler):
                     box.put((False, exc))
 
 
+class _DocumentChanged(adsk.core.DocumentEventHandler):
+    """Another design became active, or a design was saved into a project: follow its library."""
+    def notify(self, args):
+        try:
+            _service.refresh_project()
+            palette = _ui.palettes.itemById(PALETTE_ID)
+            if palette and palette.isVisible:
+                _Host().publish(_service.state())
+        except Exception:
+            pass
+
+
+_document_events = []
+
+
 def _show_palette():
     palette = _ui.palettes.itemById(PALETTE_ID)
     if not palette:
@@ -126,6 +148,7 @@ def _show_palette():
         _handlers.append(handler)
         palette.dockingState = adsk.core.PaletteDockingStates.PaletteDockStateRight
     palette.isVisible = True
+    _service.refresh_project()
     _Host().publish(_service.state())
 
 
@@ -239,6 +262,11 @@ def run(context):
         if panel and not panel.controls.itemById(COMMAND_ID):
             panel.controls.addCommand(definition).isPromoted = True
 
+        for event in (_app.documentActivated, _app.documentSaved):
+            handler = _DocumentChanged()
+            event.add(handler)
+            _document_events.append((event, handler))
+
         try:
             _server = ThreadingHTTPServer((HOST, PORT), _Bridge)
             _server.daemon_threads = True
@@ -252,6 +280,12 @@ def run(context):
 
 def stop(context):
     global _server
+    for event, handler in _document_events:
+        try:
+            event.remove(handler)
+        except Exception:
+            pass
+    _document_events.clear()
     if _server:
         _server.shutdown()
         _server.server_close()

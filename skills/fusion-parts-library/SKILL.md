@@ -5,7 +5,7 @@ description: Find, download, organise and insert 3D parts for Autodesk Fusion wi
 
 # Fusion parts library
 
-The library is a plain folder (default `~/Documents/Fusion Parts Library`): one folder per part under its category, holding the model, `part.json` and a `files/` folder with datasheets or alternative formats. `index.csv` at the root lists everything. The `fusion-parts` command (in `~/.local/bin`, or `bin/fusion-parts` in the fusion-toolkit repo) manages it; use `--json` before the subcommand when you need to parse output.
+The library is a plain folder (the shared library, default `~/Documents/Fusion Parts Library`; a Fusion project can have its own, see `fusion-parts projects` and use `--project "Name"` before the subcommand to work in it): one folder per part under its category, holding the model, `part.json` and a `files/` folder with datasheets or alternative formats. `index.csv` at the root lists everything. The `fusion-parts` command (in `~/.local/bin`, or `bin/fusion-parts` in the fusion-toolkit repo) manages it; use `--json` before the subcommand when you need to parse output.
 
 ## Adding parts
 
@@ -17,7 +17,7 @@ fusion-parts add ~/Downloads/model.zip --name "..."       # or a .step/.stp/.ige
 fusion-parts add latest                                    # newest CAD/ZIP in ~/Downloads
 ```
 
-Add `--insert` to drop it into the active Fusion design, `--cloud` to also save it to the Fusion cloud project. GrabCAD/TraceParts open a browser window; if the user has not signed in yet run `fusion-parts login grabcad` (or `traceparts`) and let them sign in once. If a site's button isn't found, the user finishes the download in that window and the command picks it up. A model identical to one already in the library is reported as a duplicate instead of being added twice.
+Add `--insert` to drop it into the active Fusion design (from the library you named with `--project`/`--library`), `--cloud` to also save it to the Fusion cloud project. GrabCAD/TraceParts open a browser window; if the user has not signed in yet run `fusion-parts login grabcad` (or `traceparts`) and let them sign in once. If a site's button isn't found, the user finishes the download in that window and the command picks it up. A model identical to one already in the library is reported as a duplicate instead of being added twice.
 
 ## Finding and inserting
 

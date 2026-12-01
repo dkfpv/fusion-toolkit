@@ -16,6 +16,8 @@ DEFAULTS: dict[str, Any] = {
     # "auto" drives a dedicated Chrome window; "manual" opens your normal browser and waits for the download.
     "browser_mode": "auto",
     "download_timeout_s": 180,
+    # Fusion cloud project id -> {"name": project name, "path": local library folder}, per computer.
+    "project_libraries": {},
 }
 CATEGORIES = (
     "connectors", "fasteners", "switches", "displays", "sensors", "modules",
@@ -46,6 +48,26 @@ def save(updates: dict[str, Any]) -> dict[str, Any]:
     tmp.write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
     tmp.replace(CONFIG_FILE)
     return load()
+
+
+def project_library(project_id: str) -> dict[str, str] | None:
+    """The library folder linked to a Fusion project on this computer, if any."""
+    entry = (load().get("project_libraries") or {}).get(project_id)
+    return entry if isinstance(entry, dict) and entry.get("path") else None
+
+
+def link_project(project_id: str, name: str, path: str | Path) -> dict[str, Any]:
+    links = dict(load().get("project_libraries") or {})
+    links[project_id] = {"name": name, "path": str(Path(path).expanduser().resolve())}
+    return save({"project_libraries": links})
+
+
+def project_by_name(name: str) -> dict[str, str] | None:
+    wanted = name.strip().lower()
+    for project_id, entry in (load().get("project_libraries") or {}).items():
+        if isinstance(entry, dict) and str(entry.get("name", "")).lower() == wanted:
+            return dict(entry, id=project_id)
+    return None
 
 
 def library_root(override: str | Path | None = None) -> Path:

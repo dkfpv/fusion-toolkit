@@ -31,6 +31,16 @@ In the dedicated window the add-in also handles these for you:
 
 Respect each site's terms: models from GrabCAD/TraceParts are for your own use and usually can't be redistributed, so think before committing a library full of them to a public repository.
 
+## Project libraries
+
+Each Fusion cloud project can have its own library folder; everything else uses the **shared library** (the folder under *Settings and sign-in*, default `Documents/Fusion Parts Library`).
+
+- The first time you open the panel on a design from a project without a library, it offers **Use shared library**, **Choose folder…** (any existing folder, e.g. inside the project's Git repository or a synced Dropbox/iCloud folder) or **New library…** (creates *<Project> Parts* in a folder you pick). After that the panel switches automatically when you open a design from that project, and **Change…** in the library bar picks another one.
+- While a project library is active, new parts go into it. The list shows the project's parts first, then the shared library's parts tagged *shared*; those can be inserted directly or copied in with **Copy to project** (a model the project already has is not copied twice). Several projects can point at the same folder to share one library.
+- The link between a project and a folder is kept on this computer, in `~/.fusion-toolkit/config.json` (`project_libraries`: project id → name and folder), because folders differ between computers. A library folder carries a `library.json` with its display name, so teammates who pick the same synced folder see the same name.
+- Unsaved designs have no project yet and use the shared library.
+- Command line: `fusion-parts projects` lists the links; `fusion-parts --project "Robot Arm" add C2040` (or `list`, `insert`, …) uses that project's library.
+
 ## Library folder
 
 ```
