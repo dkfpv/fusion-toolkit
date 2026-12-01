@@ -28,7 +28,10 @@ input[type=checkbox]{accent-color:#12659b;margin:0}
 .head{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
 #search{margin:2px 0 4px}
 #list{max-height:55vh;overflow:auto}
-.part{border-top:1px solid #e3e9ed;padding:10px 0}.part:first-child{border-top:0}
+.part{border-top:1px solid #e3e9ed;padding:10px 0;display:grid;grid-template-columns:minmax(0,1fr) 64px;column-gap:10px}.part:first-child{border-top:0}
+.part>.pname,.part>.pmeta,.part>.pactions{grid-column:1}
+.part>.pthumb{grid-column:2;grid-row:1/span 3;align-self:start;width:64px;height:64px;box-sizing:border-box;border:1px solid #e3e9ed;border-radius:6px;background:#fff;object-fit:contain}
+.pthumb.empty{display:flex;align-items:center;justify-content:center;color:#9aabb7;font-size:11px;background:#f5f7f9}
 .pname{font-weight:600;overflow-wrap:anywhere}.pmeta{color:#5b6d79;font-size:12px;overflow-wrap:anywhere;margin-top:2px}
 .pactions{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
 .tag{font-size:11px;font-weight:500;border:1px solid #bfe0c9;background:#eef8f1;color:#1d5b31;border-radius:10px;padding:0 7px;margin-left:6px}
@@ -88,11 +91,11 @@ details.card summary{cursor:pointer;font-weight:600}details.card[open] summary{m
 <details class="card"><summary>Settings and sign-in</summary>
   <div class="field"><label>Sign in once to download from (kept for future downloads)</label><div id="portals"></div></div>
   <div class="field"><label>Shared library folder (used by designs without a project library)</label><div class="pair"><a id="libpath" class="pathlink" href="#" title="Show the shared library in Finder"></a><button id="chooseLib" class="small">Change…</button></div></div>
-  <div class="field"><label for="cloudProject">Fusion cloud project for “Also save to Fusion cloud”</label><input id="cloudProject">
-    <div class="muted hint">Saved parts become Fusion designs in this project, one folder per category (created if missing), and Insert then places them by reference.</div></div>
+  <div class="field"><label for="cloudProject">Fusion cloud project for “Also save to Fusion cloud”</label><select id="cloudProject"></select>
+    <div class="muted hint">Saved parts become Fusion designs (one folder per category) and Insert then places them by reference. “Current design's project” keeps them next to your work, in a “Parts Library” folder.</div></div>
   <div class="field"><label for="browserMode">GrabCAD / TraceParts downloads</label>
   <select id="browserMode"><option value="auto">Download window (clicks Download for you)</option><option value="manual">My normal browser (I click Download)</option></select></div>
-  <div class="actions"><button id="saveSettings">Save settings</button></div>
+  <div class="actions"><button id="saveSettings">Save settings</button><button id="makePreviews">Make missing previews</button></div>
 </details>
 
 <script>
@@ -126,6 +129,15 @@ function describe(raw){
     return 'File link: downloaded directly (a web page opens in the download window).'}
   return 'Local file or folder on this computer.';
 }
+function fileUrl(path){return 'file://'+path.split('/').map(encodeURIComponent).join('/')}
+function thumbnail(p){
+  const empty=()=>{const d=el('div','No preview','pthumb empty');d.title='Settings → Make missing previews';return d};
+  if(!p.preview_path)return empty();
+  const img=el('img',null,'pthumb');img.alt='';img.title=p.name;
+  img.onerror=()=>img.replaceWith(empty());
+  img.src=fileUrl(p.preview_path)+'?v='+String(p.model_sha256||'').slice(0,12);  // a new model means a new picture
+  return img;
+}
 function renderList(){
   const q=$('search').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const parts=state.parts.filter(p=>{const h=[p.id,p.name,p.category,p.manufacturer,p.mpn,p.package,p.supplier].join(' ').toLowerCase();return q.every(w=>h.includes(w))});
@@ -144,14 +156,20 @@ function renderList(){
     a.append(btn('Open',()=>send('open',ref),'small'),btn('Show file',()=>send('reveal',ref),'small'));
     if(!(p.fusion_cloud&&p.fusion_cloud.data_file_id))a.append(btn('Save to cloud',()=>{status('Saving '+p.name+' to the Fusion cloud…','running');send('cloud',ref)},'small'));
     const rm=btn('Remove',()=>{if(rm.dataset.armed){send('remove',ref)}else{rm.dataset.armed='1';rm.textContent='Click again to remove';rm.className='small remove armed'}},'small remove');a.append(rm);
-    row.append(a);list.append(row);
+    row.append(a,thumbnail(p));list.append(row);
   }
 }
 function render(s){
   state=Object.assign({parts:[],categories:[],settings:{},portals:[]},s);$('libpath').textContent=state.shared_library||state.library||'';
   renderLibrary();
   const cats=$('categories');cats.replaceChildren();for(const c of state.categories){const o=el('option');o.value=c;cats.append(o)}
-  if(document.activeElement!==$('cloudProject'))$('cloudProject').value=state.settings.cloud_project||'';
+  if(document.activeElement!==$('cloudProject')){  // a list of existing projects: nothing to misspell
+    const sel=$('cloudProject'),cur=state.settings.cloud_project||'',names=state.cloud_projects||[];sel.replaceChildren();
+    const opt=(value,text)=>{const o=el('option',text);o.value=value;sel.append(o)};
+    opt('','Current design\u2019s project');for(const n of names)opt(n,n);
+    if(cur&&!names.some(n=>n.toLowerCase()===cur.toLowerCase()))opt(cur,cur+(names.length?' (not found)':''));
+    sel.value=cur;
+  }
   $('browserMode').value=state.settings.browser_mode||'auto';
   const portals=$('portals');portals.replaceChildren();
   for(const p of state.portals)portals.append(btn(SITES[p]||p,()=>send('login',{portal:p}),'small'));
@@ -180,10 +198,11 @@ $('source').oninput=()=>{$('hint').textContent=describe($('source').value)||$('h
 $('addFile').onclick=()=>send('add_file',addPayload());
 $('search').oninput=renderList;
 $('chooseLib').onclick=()=>send('choose_library');
+$('makePreviews').onclick=()=>{status('Making previews…','running');send('make_previews')};
 $('libChange').onclick=()=>{changing=true;renderLibrary()};$('setupCancel').onclick=()=>{changing=false;renderLibrary()};
 $('useShared').onclick=()=>linkProject('shared');$('chooseFolder').onclick=()=>linkProject('choose');$('newLibrary').onclick=()=>linkProject('new');$('libpath').onclick=e=>{e&&e.preventDefault&&e.preventDefault();send('reveal_library',{library:state.shared_library||state.library})};
 $('libopen').onclick=e=>{e&&e.preventDefault&&e.preventDefault();send('reveal_library',{library:state.library})};
-$('saveSettings').onclick=()=>send('settings',{cloud_project:$('cloudProject').value.trim(),browser_mode:$('browserMode').value}).then(r=>r&&status('Settings saved.','done'));
+$('saveSettings').onclick=()=>send('settings',{cloud_project:$('cloudProject').value,browser_mode:$('browserMode').value}).then(r=>r&&status('Settings saved.','done'));
 window.fusionJavaScriptHandler={handle(action,data){try{if(action==='state')render(JSON.parse(data))}catch(e){status(e.message,'failed')}return 'OK'}};
 // Fusion injects window.adsk after the page has started; wait for it (like the KiCad panel) before giving up.
 (function connect(){

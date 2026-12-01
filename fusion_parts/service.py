@@ -10,6 +10,7 @@ The add-in supplies a small ``host`` object:
     host.pick_file() / host.pick_folder() -> path or None (main thread)
     host.reveal(path)        -> show a file/folder in Finder/Explorer
     host.active_project()    -> {"id", "name"} of the active design's Fusion project, or None (main thread)
+    host.make_preview(part)  -> render preview.png from the part's model (main thread; optional)
 
 Libraries: the *shared* library is the folder in settings. A Fusion project can be linked (per computer)
 to its own folder; while a design from that project is active, new parts go there and the panel lists
@@ -27,9 +28,10 @@ from . import browser, config
 from .catalog import Library
 
 PANEL_ACTIONS = {"state", "add", "add_file", "insert", "open", "cloud", "reveal", "reveal_library", "remove",
-                 "edit", "login", "settings", "choose_library", "project_library", "copy_to_project"}
+                 "edit", "login", "settings", "choose_library", "project_library", "copy_to_project",
+                 "preview", "make_previews"}
 PART_FIELDS = ("id", "name", "category", "manufacturer", "mpn", "package", "supplier", "size_mm", "model",
-               "fusion_cloud", "folder", "model_sha256")
+               "fusion_cloud", "folder", "model_sha256", "preview_path")
 
 
 class Service:
@@ -38,6 +40,7 @@ class Service:
         self._root = library_root
         self.job: dict[str, Any] | None = None
         self.project: dict[str, str] | None = None  # active design's Fusion project, refreshed on the main thread
+        self.cloud_projects: list[str] = []          # the hub's projects, for the Settings list
         self._lock = threading.Lock()
 
     # ---------- helpers ----------
@@ -47,6 +50,10 @@ class Service:
             self.project = getattr(self.host, "active_project", lambda: None)() or None
         except Exception:
             self.project = None
+        try:
+            self.cloud_projects = list(getattr(self.host, "cloud_projects", lambda: [])() or [])
+        except Exception:
+            pass  # keep the last list (e.g. offline)
         return self.project
 
     def shared(self) -> Library:
@@ -81,6 +88,7 @@ class Service:
             "parts": parts,
             "categories": sorted(set(lib.categories()) | ({p["category"] for p in parts if p.get("category")})),
             "settings": {k: cfg[k] for k in ("cloud_project", "browser_mode")},
+            "cloud_projects": self.cloud_projects,
             "portals": sorted(browser.PORTALS),
             "job": self.job,
         }
@@ -161,7 +169,9 @@ class Service:
             self._publish()
             return {"ok": True, "part": part, "message": f"Saved {part['name']}."}
         if action == "settings":
-            cfg = config.save({k: data[k] for k in ("cloud_project", "browser_mode", "library_path") if data.get(k)})
+            # cloud_project may be "" (the current design's project); the others need a value.
+            cfg = config.save({k: data[k] for k in ("cloud_project", "browser_mode", "library_path")
+                               if data.get(k) or (k == "cloud_project" and k in data)})
             self._publish()
             return {"ok": True, "settings": cfg}
         if action == "choose_library":  # the shared library
@@ -172,6 +182,12 @@ class Service:
             return {"ok": True}
         if action == "project_library":
             return self._link_project(str(data.get("mode") or "choose"))
+        if action == "preview":  # one part, now (main thread)
+            res = self.host.make_preview(self._part(data))
+            self._publish()
+            return res
+        if action == "make_previews":
+            return self._start(self._previews_job, data)
         if action == "copy_to_project":
             if not self.project_link():
                 raise ValueError("Open a design from a project with its own library first.")
@@ -238,11 +254,33 @@ class Service:
             res = self.host.run_on_main(lambda: self._cloud(part, lib))
             messages.append(res.get("message", ""))
             part = lib.get(part["id"])
+        if not part.get("preview_path") and hasattr(self.host, "make_preview"):
+            self._set_job(message="Making a preview…")
+            try:  # a preview is a nicety: never fail the add over it
+                self.host.run_on_main(lambda: self.host.make_preview(lib.get(part["id"])))
+            except Exception:
+                pass
         if data.get("insert"):
             self._set_job(message="Inserting into the active design…")
             res = self.host.run_on_main(lambda: self.host.insert(part))
             messages.append(res.get("message", ""))
         self._set_job(state="done", message=" ".join(m for m in messages if m), part_id=part["id"])
+
+    def _previews_job(self, data: dict[str, Any]) -> None:
+        libraries = {self.library().root: self.library(), self.shared().root: self.shared()}
+        missing = [p for lib in libraries.values() for p in lib.parts() if not p.get("preview_path") and p.get("model_path")]
+        made, failed = 0, []
+        for n, part in enumerate(missing, 1):
+            self._set_job(message=f"Making previews… {n}/{len(missing)}: {part['name']}")
+            try:
+                self.host.run_on_main(lambda part=part: self.host.make_preview(part))
+                made += 1
+            except Exception:
+                failed.append(part["name"])
+        message = f"Made {made} preview{'s' if made != 1 else ''}." if missing else "Every part already has a preview."
+        if failed:
+            message += " No preview for: " + ", ".join(failed) + "."
+        self._set_job(state="done", message=message)
 
     def _login_job(self, data: dict[str, Any]) -> None:
         res = browser.open_login(str(data.get("portal") or "grabcad"))

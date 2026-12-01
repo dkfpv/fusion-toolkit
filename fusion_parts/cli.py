@@ -63,7 +63,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("reindex", help="measure every model again and rewrite index.csv")
     s = sub.add_parser("settings", help="show or change settings")
     s.add_argument("--library-path")
-    s.add_argument("--cloud-project")
+    s.add_argument("--cloud-project", help="existing Fusion project for 'cloud'; \"\" = the active design's project")
     s.add_argument("--browser-mode", choices=["auto", "manual"])
     sub.add_parser("status", help="check the library and the Fusion add-in")
     sub.add_parser("projects", help="Fusion projects linked to a library on this computer")
@@ -86,6 +86,11 @@ def main(argv: list[str] | None = None) -> int:
                            allow_duplicate=args.allow_duplicate,
                            on_progress=lambda m: print(m, file=sys.stderr))
             result: dict[str, Any] = {"ok": True, "part": part}
+            if not part.get("preview_path"):
+                try:  # needs the add-in (Fusion tessellates the model); fine without it
+                    bridge.call("preview", {"id": part["id"], "library": str(lib.root)})
+                except Exception:
+                    pass
             if args.cloud:
                 result["cloud"] = bridge.call("cloud", {"id": part["id"], "library": str(lib.root)})
             if args.insert:
@@ -118,7 +123,7 @@ def main(argv: list[str] | None = None) -> int:
                                    for pid, entry in sorted(links.items(), key=lambda kv: kv[1].get("name", ""))]}
         elif args.cmd == "settings":
             updates = {k: v for k, v in (("library_path", args.library_path), ("cloud_project", args.cloud_project),
-                                         ("browser_mode", args.browser_mode)) if v}
+                                         ("browser_mode", args.browser_mode)) if v or (k == "cloud_project" and v == "")}
             result = {"ok": True, "settings": config.save(updates) if updates else config.load(),
                       "config_file": str(config.CONFIG_FILE)}
         else:

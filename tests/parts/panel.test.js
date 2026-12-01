@@ -40,6 +40,18 @@ function setup(withHost = true, injectAfterTicks = null) {
   assert.match(list[0].children[1].textContent, /7 × 7 × 0.9 mm/);
   assert.equal(list[1].children[2].children.some(b => b.textContent === 'Save to cloud'), false, 'cloud parts hide Save to cloud');
   assert.equal(ui.$('count').textContent, '2 parts');
+  // Thumbnails sit at the end of each row: an image when there is a preview, else a placeholder.
+  ui.render({library: '/lib', categories: [], settings: {}, portals: [], job: null, parts: [
+    {id: 'C1', name: 'Cap', preview_path: '/lib/caps/Cap #1/preview.png', model_sha256: 'abcdef0123456789'},
+    {id: 'C2', name: 'Res'}]});
+  const [withPic, without] = ui.$('list').children;
+  assert.equal(withPic.children.at(-1).tag, 'img');
+  assert.equal(withPic.children.at(-1).src, 'file:///lib/caps/Cap%20%231/preview.png?v=abcdef012345');
+  assert.equal(without.children.at(-1).textContent, 'No preview');
+  ui.$('makePreviews').onclick();
+  assert.deepEqual(ui.sent.at(-1), {action: 'make_previews', data: {}});
+  ui.render({library: '/lib', parts, categories: ['fasteners', 'semiconductors', 'uncategorized'],
+             settings: {cloud_project: 'Parts Library', browser_mode: 'auto'}, portals: ['grabcad', 'traceparts'], job: null});
 
   ui.$('search').value = 'spacer'; ui.$('search').oninput();
   assert.equal(ui.$('list').children.length, 1);
@@ -134,5 +146,5 @@ function setup(withHost = true, injectAfterTicks = null) {
   const preview = setup(false);
   assert.equal(preview.$('preview').hidden, false);
   assert.equal(preview.sent.length, 0);
-  console.log('Parts panel: rendering, escaping, search, actions, two-click remove, job state, source hints, project libraries, late Fusion bridge, browser preview OK');
+  console.log('Parts panel: rendering, escaping, search, actions, two-click remove, job state, source hints, project libraries, thumbnails, late Fusion bridge, browser preview OK');
 })().catch(e => { console.error(e); process.exit(1); });

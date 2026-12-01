@@ -19,6 +19,15 @@ class FakeHost:
     def active_project(self):
         return self.project
 
+    preview_error = None
+
+    def make_preview(self, part):
+        if self.preview_error:
+            raise self.preview_error
+        from pathlib import Path
+        (Path(part["folder"]) / "preview.png").write_bytes(b"png")
+        return {"ok": True}
+
     def run_on_main(self, fn):
         self.main_calls += 1
         return fn()
@@ -34,8 +43,10 @@ class FakeHost:
         return {"ok": True, "opened": part["id"]}
 
     def save_to_cloud(self, part, project):
-        return {"ok": True, "data_file_id": "urn:file:1", "project": project, "folder": part["category"],
-                "message": "Saved."}
+        self.cloud_requests = getattr(self, "cloud_requests", []) + [project]
+        # Like Fusion: "" means the active design's project, and the result names the real project.
+        return {"ok": True, "data_file_id": "urn:file:1", "project": project or "Robot Arm",
+                "folder": part["category"], "message": "Saved."}
 
     def pick_file(self):
         return self.file
@@ -68,10 +79,11 @@ class ServiceTests(TempHome):
         self.assertEqual(job["state"], "done", job)
         self.assertIn("Added Encoder", job["message"])
         self.assertEqual(self.host.inserted, ["ENCODER"])
-        self.assertEqual(self.host.main_calls, 2)
+        self.assertEqual(self.host.main_calls, 3)  # cloud save, preview, insert
         self.assertEqual(Library().get("ENCODER")["fusion_cloud"]["data_file_id"], "urn:file:1")
         state = self.svc.handle("state")
-        self.assertEqual(state["parts"][0]["fusion_cloud"]["project"], "Parts Library")
+        self.assertEqual(self.host.cloud_requests, [""], "by default parts go to the current design's project")
+        self.assertEqual(state["parts"][0]["fusion_cloud"]["project"], "Robot Arm")
 
     def test_failures_are_reported_in_the_job(self):
         self.svc.handle("add", {"source": str(self.tmp / "missing.step")})
@@ -120,9 +132,47 @@ class ServiceTests(TempHome):
         with self.assertRaisesRegex(ValueError, "not a parts library"):
             self.svc.handle("insert", {"id": "CAP", "library": str(self.tmp / "missing")})
 
+    def test_cloud_project_can_be_set_back_to_the_current_project(self):
+        self.svc.handle("settings", {"cloud_project": "Shared Parts"})
+        self.svc.handle("settings", {"cloud_project": ""})
+        self.assertEqual(self.svc.state()["settings"]["cloud_project"], "")
+
     def test_settings(self):
         self.svc.handle("settings", {"cloud_project": "Shared Parts", "browser_mode": "manual", "bogus": 1})
         self.assertEqual(self.svc.state()["settings"], {"cloud_project": "Shared Parts", "browser_mode": "manual"})
+
+
+class PreviewTests(TempHome):
+    def setUp(self):
+        super().setUp()
+        self.host = FakeHost()
+        self.svc = service.Service(self.host)
+
+    def test_adding_a_part_makes_its_preview(self):
+        self.svc.handle("add", {"source": str(self.write("Knob.step", STEP)), "insert": False})
+        self.assertEqual(wait(self.svc)["state"], "done")
+        part = self.svc.handle("state")["parts"][0]
+        self.assertTrue(part["preview_path"].endswith("preview.png"))
+
+    def test_a_failed_preview_does_not_fail_the_add(self):
+        self.host.preview_error = RuntimeError("Fusion could not import the model.")
+        self.svc.handle("add", {"source": str(self.write("Knob.step", STEP)), "insert": False})
+        self.assertEqual(wait(self.svc)["state"], "done")
+        self.assertIsNone(self.svc.handle("state")["parts"][0]["preview_path"])
+
+    def test_make_missing_previews_covers_project_and_shared_libraries(self):
+        Library().add_file(self.write("Shared.step", STEP.replace("Test Block", "Shared")))
+        project = self.tmp / "robot"
+        Library(project).add_file(self.write("Own.step", STEP.replace("Test Block", "Own")))
+        from fusion_parts import config
+        config.link_project("urn:p", "Robot", project)
+        self.host.project = {"id": "urn:p", "name": "Robot"}
+        self.svc.refresh_project()
+        self.svc.handle("make_previews")
+        self.assertEqual(wait(self.svc)["message"], "Made 2 previews.")
+        self.assertTrue(all(p["preview_path"] for p in self.svc.handle("state")["parts"]))
+        self.svc.handle("make_previews")
+        self.assertEqual(wait(self.svc)["message"], "Every part already has a preview.")
 
 
 class ProjectLibraryTests(TempHome):

@@ -33,7 +33,7 @@ _main_thread = None
 def _reload_package():
     """Fusion keeps modules loaded across add-in restarts; reload ours so updates take effect."""
     import importlib
-    for name in ("config", "downloads", "step_info", "browser", "sources", "catalog", "fusion_ops", "service"):
+    for name in ("config", "downloads", "step_info", "preview", "browser", "sources", "catalog", "fusion_ops", "service"):
         module = sys.modules.get("fusion_parts." + name)
         if module:
             importlib.reload(module)
@@ -74,6 +74,12 @@ class _Host:
 
     def open_part(self, part):
         return _ops.open_part(_app, part)
+
+    def cloud_projects(self):
+        return _ops.cloud_projects(_app)
+
+    def make_preview(self, part):
+        return _ops.make_preview(_app, part)
 
     def save_to_cloud(self, part, project):
         return _ops.save_to_cloud(_app, part, project)
@@ -197,7 +203,7 @@ class _Bridge(BaseHTTPRequestHandler):
                 raise ValueError("Invalid request size")
             req = json.loads(self.rfile.read(length))
             action = str(req.get("action") or "status")
-            if action not in ("status", "list", "get", "insert", "open", "cloud"):
+            if action not in ("status", "list", "get", "insert", "open", "cloud", "preview"):
                 raise ValueError("Action not available over the bridge: " + action)
             self._send(run_on_main(lambda: _service.handle(action, req.get("payload") or {}), timeout=300))
         except Exception as exc:

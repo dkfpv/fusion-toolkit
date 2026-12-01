@@ -25,6 +25,32 @@ class Component:
         self.attributes = Attributes()
 
 
+class Items(list):
+    """A Fusion collection (count/item/add) over a list; for folders, add() makes a child folder."""
+    def __init__(self, owner_or_items=()):
+        if isinstance(owner_or_items, (list, tuple)):
+            super().__init__(owner_or_items)
+            self.owner = None
+        else:
+            super().__init__()
+            self.owner = owner_or_items
+
+    @property
+    def count(self):
+        return len(self)
+
+    def item(self, i):
+        return self[i]
+
+    def add(self, name):
+        child = types.SimpleNamespace(name=name, children=[])
+        child.dataFolders = Items(child)
+        self.append(child)
+        if self.owner is not None:
+            self.owner.children.append(child)
+        return child
+
+
 class Occurrences(list):
     @property
     def count(self):
@@ -102,6 +128,34 @@ class FusionOpsTests(TempHome):
         res = self.ops.insert(self.app, None, self.part(fusion_cloud={"data_file_id": "urn:1"}))
         self.assertFalse(res["from_cloud"])
         self.assertEqual(len(self.root.occurrences), 2)
+
+    def _hub(self, *names):
+        def folder(name):
+            f = types.SimpleNamespace(name=name, children=[])
+            f.dataFolders = Items(f)
+            return f
+        projects = [types.SimpleNamespace(name=n, rootFolder=folder("root")) for n in names]
+        self.app.data = types.SimpleNamespace(activeHub=types.SimpleNamespace(dataProjects=Items(projects)))
+        return projects
+
+    def test_cloud_folder_uses_an_existing_project_and_never_creates_one(self):
+        robot, _ = self._hub("Robot Arm", "Drone")
+        project, folder = self.ops._folder(self.app, "robot arm", "connectors")
+        self.assertIs(project, robot)
+        self.assertEqual(folder.name, "connectors")
+        with self.assertRaisesRegex(ValueError, "no Fusion project called .Robto Arm."):
+            self.ops._folder(self.app, "Robto Arm", "connectors")
+        self.assertEqual(self.ops.cloud_projects(self.app), ["Drone", "Robot Arm"])
+
+    def test_cloud_folder_defaults_to_the_current_designs_project(self):
+        robot, _ = self._hub("Robot Arm", "Drone")
+        self.app.activeDocument = types.SimpleNamespace(isSaved=True, dataFile=types.SimpleNamespace(parentProject=robot))
+        project, folder = self.ops._folder(self.app, "", "connectors")
+        self.assertIs(project, robot)
+        self.assertEqual([robot.rootFolder.children[0].name, folder.name], ["Parts Library", "connectors"])
+        self.app.activeDocument = types.SimpleNamespace(isSaved=False, dataFile=None)
+        with self.assertRaisesRegex(ValueError, "Save this design to a Fusion project first"):
+            self.ops._folder(self.app, "", "connectors")
 
     def test_insert_errors(self):
         with self.assertRaisesRegex(FileNotFoundError, "missing"):

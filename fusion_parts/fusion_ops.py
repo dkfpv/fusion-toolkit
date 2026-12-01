@@ -5,6 +5,8 @@ import os
 import time
 from typing import Any
 
+from . import preview
+
 try:
     import adsk.core
     import adsk.fusion
@@ -134,18 +136,36 @@ def open_part(app: Any, part: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "message": f"Opened {part.get('name')} as a new design."}
 
 
+CURRENT_PROJECT_FOLDER = "Parts Library"
+
+
+def cloud_projects(app: Any) -> list[str]:
+    """Names of the projects in the active hub (for the Settings list)."""
+    projects = app.data.activeHub.dataProjects
+    return sorted((projects.item(i).name for i in range(projects.count)), key=str.lower)
+
+
 def _folder(app: Any, project_name: str, subfolder: str) -> tuple[Any, Any]:
-    hub = app.data.activeHub
-    project = None
-    for i in range(hub.dataProjects.count):
-        candidate = hub.dataProjects.item(i)
-        if candidate.name.strip().lower() == project_name.strip().lower():
-            project = candidate
-            break
-    if project is None:
-        project = hub.dataProjects.add(project_name)
+    """The cloud folder for a part. No project name: the active design's project, in a "Parts Library"
+    folder. A name: that existing project (never created here, so a typo cannot make a new one)."""
+    if project_name.strip():
+        projects = app.data.activeHub.dataProjects
+        project = next((projects.item(i) for i in range(projects.count)
+                        if projects.item(i).name.strip().lower() == project_name.strip().lower()), None)
+        if project is None:
+            raise ValueError(f"There is no Fusion project called \u201c{project_name}\u201d in this hub. "
+                             "Pick one in Settings \u2192 Fusion cloud project.")
+        path = subfolder
+    else:
+        doc = app.activeDocument
+        data_file = doc.dataFile if doc and doc.isSaved else None
+        project = data_file.parentProject if data_file else None
+        if project is None:
+            raise ValueError("Save this design to a Fusion project first: parts go to the cloud in the current "
+                             "design's project. Or pick a project in Settings \u2192 Fusion cloud project.")
+        path = f"{CURRENT_PROJECT_FOLDER}/{subfolder}"
     folder = project.rootFolder
-    for name in [p.strip() for p in subfolder.replace("\\", "/").split("/") if p.strip()]:
+    for name in [p.strip() for p in path.replace("\\", "/").split("/") if p.strip()]:
         match = None
         for i in range(folder.dataFolders.count):
             if folder.dataFolders.item(i).name.strip().lower() == name.lower():
@@ -197,3 +217,86 @@ def save_to_cloud(app: Any, part: dict[str, Any], project_name: str) -> dict[str
                 previous.activate()
             except Exception:
                 pass
+
+
+def _body_color(body: Any) -> tuple[int, int, int]:
+    """The first colour of a body's appearance (STEP colours arrive as appearances), else neutral grey."""
+    try:
+        props = body.appearance.appearanceProperties
+        for i in range(props.count):
+            prop = adsk.core.ColorProperty.cast(props.item(i))
+            color = prop.value if prop else None
+            if color is not None:
+                return (int(color.red), int(color.green), int(color.blue))
+    except Exception:
+        pass
+    return preview.DEFAULT_COLOR
+
+
+def _transformed(coords: list[float], m: Any) -> list[float]:
+    cell = [[m.getCell(r, c) for c in range(4)] for r in range(3)]
+    out: list[float] = []
+    for i in range(0, len(coords) - 2, 3):
+        x, y, z = coords[i], coords[i + 1], coords[i + 2]
+        out.extend(row[0] * x + row[1] * y + row[2] * z + row[3] for row in cell)
+    return out
+
+
+def model_meshes(app: Any, path: str) -> list[Any]:
+    """Tessellate a model in a hidden, temporary design (closed again without saving)."""
+    previous = app.activeDocument
+    try:
+        doc = app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType, False)  # not shown
+    except TypeError:
+        doc = app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType)
+    try:
+        design = adsk.fusion.Design.cast(doc.products.itemByProductType("DesignProductType"))
+        _allow_components(design)
+        if not app.importManager.importToTarget(_options(app, path), design.rootComponent):
+            raise RuntimeError("Fusion could not import the model.")
+        meshes: list[Any] = []
+
+        def add(body: Any, transform: Any) -> None:
+            calc = body.meshManager.createMeshCalculator()
+            calc.setQuality(adsk.fusion.TriangleMeshQualityOptions.LowQualityTriangleMesh)
+            mesh = calc.calculate()
+            coords = list(mesh.nodeCoordinatesAsDouble)
+            meshes.append((_transformed(coords, transform) if transform else coords,
+                           list(mesh.nodeIndices), _body_color(body)))
+
+        root = design.rootComponent
+        for i in range(root.bRepBodies.count):
+            add(root.bRepBodies.item(i), None)
+        for i in range(root.allOccurrences.count):  # proxies in the root context: transform2 is world
+            occ = root.allOccurrences.item(i)
+            if not occ.isLightBulbOn:
+                continue
+            for j in range(occ.component.bRepBodies.count):
+                add(occ.component.bRepBodies.item(j), occ.transform2)
+        return meshes
+    finally:
+        try:
+            doc.close(False)
+        finally:
+            if previous:
+                try:
+                    previous.activate()
+                except Exception:
+                    pass
+
+
+def make_preview(app: Any, part: dict[str, Any]) -> dict[str, Any]:
+    """Render preview.png in the part folder from the part's own model."""
+    path = part.get("model_path") or ""
+    if not path or not os.path.isfile(path):
+        raise FileNotFoundError(f"Model file missing for {part.get('name')}: {path}")
+    if path.lower().endswith(".stl"):
+        meshes = preview.stl_mesh(path)
+    elif os.path.splitext(path)[1].lower() in _IMPORTABLE:
+        meshes = model_meshes(app, path)
+    else:
+        raise ValueError(f"No preview for {os.path.splitext(path)[1]} files.")
+    target = os.path.join(part["folder"], preview.PREVIEW_NAME)
+    with open(target, "wb") as f:
+        f.write(preview.render(meshes))
+    return {"ok": True, "preview": target, "message": f"Made a preview of {part.get('name')}."}

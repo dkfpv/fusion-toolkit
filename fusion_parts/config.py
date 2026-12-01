@@ -11,8 +11,9 @@ CONFIG_FILE = CONFIG_DIR / "config.json"
 DEFAULT_LIBRARY = Path.home() / "Documents" / "Fusion Parts Library"
 DEFAULTS: dict[str, Any] = {
     "library_path": str(DEFAULT_LIBRARY),
-    # Fusion cloud project used when "Save to Fusion cloud" is ticked.
-    "cloud_project": "Parts Library",
+    # Fusion cloud project for "Save to Fusion cloud": "" = the active design's project (in a
+    # "Parts Library" folder), else the name of an existing project in the hub.
+    "cloud_project": "",
     # "auto" drives a dedicated Chrome window; "manual" opens your normal browser and waits for the download.
     "browser_mode": "auto",
     "download_timeout_s": 180,

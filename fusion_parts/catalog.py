@@ -18,11 +18,12 @@ import re
 import shutil
 import tempfile
 import zipfile
+from struct import error as struct_error
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from . import config, sources, step_info
+from . import config, preview, sources, step_info
 
 MODEL_PRIORITY = {".step": 0, ".stp": 0, ".f3d": 1, ".iges": 2, ".igs": 2, ".sat": 3, ".smt": 3, ".stl": 4,
                   ".obj": 5, ".3mf": 5, ".f3z": 6}
@@ -99,6 +100,8 @@ class Library:
             part["folder"] = str(pj.parent)
             model = pj.parent / str(part.get("model") or "")
             part["model_path"] = str(model) if part.get("model") and model.is_file() else None
+            thumb = pj.parent / preview.PREVIEW_NAME
+            part["preview_path"] = str(thumb) if thumb.is_file() else None
             if category and str(part.get("category", "")).lower() != category.lower():
                 continue
             hay = " ".join(str(part.get(k, "")) for k in
@@ -188,6 +191,11 @@ class Library:
             info = step_info.inspect(model)
         except (OSError, ValueError):
             pass
+        if model.suffix.lower() == ".stl":  # STEP previews need Fusion to tessellate; STL is triangles already
+            try:
+                (folder / preview.PREVIEW_NAME).write_bytes(preview.render(preview.stl_mesh(model)))
+            except (OSError, ValueError, struct_error):
+                pass
         record = {
             "id": part_id,
             "name": name,

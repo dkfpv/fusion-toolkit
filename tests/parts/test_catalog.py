@@ -29,6 +29,13 @@ class LibraryTests(TempHome):
         self.assertEqual(rows[0]["folder"], "connectors/USB C Receptacle")
         self.assertEqual(rows[0]["size_mm"], "20 x 10 x 5")
 
+    def test_stl_parts_get_a_preview_without_fusion(self):
+        from tests.parts.helpers import binary_stl
+        part = Library().add_file(self.write("Bracket.stl", binary_stl([((0, 0, 0), (10, 0, 0), (0, 10, 0))])))
+        self.assertTrue(Library().get(part["id"])["preview_path"].endswith("preview.png"))
+        step = Library().add_file(self.write("Block.step", STEP))
+        self.assertIsNone(Library().get(step["id"])["preview_path"], "STEP previews are made by Fusion")
+
     def test_remeasure_fixes_stored_sizes(self):
         lib = Library()
         part = lib.add_file(self.write("Block.step", STEP))
