@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KiCad ↔ Fusion</title>
+<style>
+body{font:14px system-ui,sans-serif;color:#22313d;background:#f5f7f9;margin:20px}h1{font-size:20px;margin:0 0 16px}
+button,select{font:inherit;border:1px solid #b9c6d0;border-radius:6px;background:white;padding:8px 11px;color:#22313d;cursor:pointer}
+button:hover{background:#e5eef5}button.primary{background:#12659b;color:white}button:disabled{opacity:.5;cursor:default}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.card{background:white;border:1px solid #d9e1e7;border-radius:8px;padding:14px;margin:12px 0}
+#status{font-weight:650;font-size:16px}#path{font-size:12px;overflow-wrap:anywhere;color:#5b6d79}#error{color:#a62b24;white-space:pre-wrap}
+.row{display:flex;align-items:center;gap:8px;border-top:1px solid #e3e9ed;padding:10px 0}.row label{flex:1}.muted{color:#5b6d79;font-size:12px}
+details{margin-top:16px}summary{cursor:pointer}input{accent-color:#12659b}.empty{color:#5b6d79;padding:8px 0}
+</style>
+<h1>KiCad ↔ Fusion</h1>
+<div class="card" id="host-help" role="status" hidden>
+<strong>Open this panel inside Autodesk Fusion</strong>
+<p>This browser preview cannot import PCBs or control Fusion.</p>
+<ol><li>In Fusion, open <strong>Utilities → Add-Ins → Scripts and Add-Ins</strong>.</li>
+<li>Start <strong>KiCadFusionSync</strong> (restart it if it is already running).</li>
+<li>Choose <strong>KiCad: Sync Panel</strong> from the Add-Ins toolbar, then <strong>Import PCB…</strong>.</li></ol>
+</div>
+<div class="actions"><button onclick="send('import',exportOpts())">Import PCB…</button><button onclick="send('check',exportOpts())">Check for changes</button></div>
+<div class="muted" style="margin:-4px 0 8px;display:flex;gap:12px;flex-wrap:wrap">
+ <label><input type="checkbox" id="silkscreen" onchange="onLayerToggle()"> Include 3D silkscreen</label>
+ <label><input type="checkbox" id="pads" onchange="onLayerToggle()"> Include 3D pads</label>
+ <label><input type="checkbox" id="soldermask" onchange="onLayerToggle()"> Include 3D soldermask</label>
+</div>
+<div class="card"><div id="status">Connecting…</div><p id="path"></p><p class="muted" id="last"></p><p id="message"></p><div id="error" role="alert"></div></div>
+<div class="card"><strong>Saved KiCad changes</strong><div id="incoming"></div>
+<button class="primary" id="receive" onclick="apply('update','incoming')">Receive selected changes</button></div>
+<div class="card"><strong>Fusion changes</strong><div id="outgoing"></div>
+<p><label><input type="checkbox" id="outline" checked> Include changed board outline</label></p>
+<button class="primary" id="push" onclick="apply('push','outgoing')">Send selected changes</button></div>
+<div class="card"><strong>Conflicts and unsupported changes</strong><div id="conflicts"></div>
+<p class="muted">Conflicts require an explicit choice for the selected items.</p>
+<select id="resolve"><option value="">Require review</option><option value="kicad">Keep KiCad for receive</option><option value="fusion">Keep Fusion for send</option></select></div>
+<details><summary>Geometry and recovery</summary><p><button onclick="send('use_outline')">Use selected outline sketch</button></p><p class="muted">Model changes and added/deleted components need a full rebuild. Outline, thickness, and 3D board layer changes use Receive selected changes. Previous geometry stays hidden; external joints and projected faces may need reattachment.</p>
+<div class="actions"><button onclick="send('rebuild',{...context(),...exportOpts()})">Rebuild geometry from KiCad</button><button onclick="send('rollback',context())">Rollback PCB…</button></div>
+<p class="muted">Push and rollback update the saved file. Reload it in KiCad before further editing. Run DRC after placement or outline changes.</p></details>
+<p class="muted">Saved-file monitoring is active while the add-in runs. Changes open this panel; geometry is applied only after review.</p>
+<script>
+let state={},layersBoard=null,lastFusionSig=null;
+function context(){return {pcb_file:state.pcb_file,pcb_sha256:state.pcb_sha256}}
+function exportOpts(){return {include_silkscreen:Boolean(document.getElementById('silkscreen')?.checked),include_pads:Boolean(document.getElementById('pads')?.checked),include_soldermask:Boolean(document.getElementById('soldermask')?.checked)}}
+function layerDiffItem(cur,des){
+ if(!cur||!des)return null;
+ const labels=[['include_silkscreen','silkscreen'],['include_pads','pads'],['include_soldermask','soldermask']];
+ const parts=[];
+ for(const [k,name] of labels){if(Boolean(cur[k])!==Boolean(des[k]))parts.push(name+' → '+(des[k]?'on':'off'));}
+ return parts.length?{uuid:'board_layers',ref:'3D board layers',kind:'board_layers',reason:'3D layers: '+parts.join(', ')}:null;
+}
+function onLayerToggle(){
+ if(state.pcb_file&&state.fusion_layers){
+  const base=(state.incoming||[]).filter(x=>x.kind!=='board_layers');
+  const diffItem=layerDiffItem(state.fusion_layers,exportOpts());
+  if(diffItem)base.push(diffItem);
+  state.incoming=base;
+  rows('incoming',state.incoming,true);
+  document.getElementById('receive').disabled=!state.incoming.some(x=>['placement','outline','thickness','board_layers'].includes(x.kind));
+ }
+ if(state.pcb_file&&hasFusionHost())send('check',exportOpts());
+}
+function hasFusionHost(){return typeof window.adsk?.fusionSendData==='function';}
+function showHostHelp(){
+ document.getElementById('host-help').hidden=false;
+ document.getElementById('status').textContent='Browser preview · Fusion connection required';
+ document.getElementById('message').textContent='Use Import PCB in the Fusion panel to choose your board.';
+ document.querySelectorAll('button,input,select').forEach(control=>control.disabled=true);
+}
+function send(action,data={}){
+ if(!hasFusionHost()){showHostHelp();return;}
+ try{
+  const result=window.adsk.fusionSendData(action,JSON.stringify(data));
+  if(result && typeof result.catch==='function')result.catch(error=>{
+   document.getElementById('error').textContent='Fusion could not process the action: '+String(error);
+  });
+ }catch(error){document.getElementById('error').textContent='Fusion could not process the action: '+String(error);}
+}
+function apply(action,area){
+ const refs=[...document.querySelectorAll('#'+area+' input:checked')].map(x=>x.value);
+ if(!refs.length && !(action==='push' && state.outline_changed && document.getElementById('outline').checked))return;
+ // An empty component selection must never mean "all components".
+ send(action,{...context(),...exportOpts(),refs:refs.length?refs:['__no_components_selected__'],include_outline:document.getElementById('outline').checked,resolution:document.getElementById('resolve').value||null});
+}
+function rows(id,items,selectable){
+ const parent=document.getElementById(id);parent.replaceChildren();
+ if(!items.length){const p=document.createElement('p');p.className='empty';p.textContent='No changes';parent.append(p);return;}
+ for(const item of items){
+  const row=document.createElement('div');row.className='row';
+  const label=document.createElement('label');
+  if(selectable){const check=document.createElement('input');check.type='checkbox';check.value=item.ref;check.checked=true;
+   if(item.kind && !['placement','outline','thickness','board_layers'].includes(item.kind)){check.disabled=true;check.checked=false;}label.append(check);}
+  const text=item.reason||item.kind||(Number(item.dx_mm).toFixed(2)+' mm X, '+Number(item.dy_mm).toFixed(2)+' mm Y, '+Number(item.drot_deg).toFixed(1)+'°');
+  label.append(document.createTextNode(' '+item.ref+' · '+text+(item.locked?' · locked':'')));row.append(label);
+  if(selectable && !['outline','thickness','board_layers'].includes(item.uuid)){const b=document.createElement('button');b.textContent='Show';b.onclick=()=>send('highlight',{ref:item.ref});row.append(b);}
+  parent.append(row);
+ }
+}
+function render(data){
+ state=data;
+ if(data.fusion_layers){
+  const sig=JSON.stringify(data.fusion_layers);
+  if(layersBoard!==(data.pcb_file||'')||lastFusionSig!==sig){
+   layersBoard=data.pcb_file||'';lastFusionSig=sig;
+   document.getElementById('silkscreen').checked=Boolean(data.fusion_layers.include_silkscreen);
+   document.getElementById('pads').checked=Boolean(data.fusion_layers.include_pads);
+   document.getElementById('soldermask').checked=Boolean(data.fusion_layers.include_soldermask);
+  }
+  const base=(data.incoming||[]).filter(x=>x.kind!=='board_layers');
+  const diffItem=layerDiffItem(data.fusion_layers,exportOpts());
+  if(diffItem)base.push(diffItem);
+  data.incoming=base;
+ }
+ document.getElementById('status').textContent=(data.status|| (data.ok?'Ready':'Needs attention')).replaceAll('_',' ');
+ document.getElementById('path').textContent=data.pcb_file||'';
+ document.getElementById('last').textContent=data.last_sync?'Last sync: '+new Date(data.last_sync).toLocaleString():'';
+ document.getElementById('message').textContent=data.message||'';
+ document.getElementById('error').textContent=data.error||'';
+ rows('incoming',data.incoming||[],true);rows('outgoing',data.moved_components||[],true);
+ rows('conflicts',[...(data.conflicts||[]),...(data.unsupported||[])],false);
+ document.getElementById('receive').disabled=!(data.incoming||[]).some(x=>['placement','outline','thickness','board_layers'].includes(x.kind));
+ document.getElementById('push').disabled=!(data.moved_components||[]).length&&!data.outline_changed;
+ document.getElementById('outline').disabled=!data.outline_changed;
+}
+window.fusionJavaScriptHandler={handle(action,data){try{if(action==='state')render(JSON.parse(data));return 'OK';}catch(e){return String(e);}}};
+window.addEventListener('load',()=>{
+ if(hasFusionHost()){send('ready');return;}
+ // Give Fusion's embedded browser time to inject its host bridge.
+ let attempts=0;
+ const timer=window.setInterval(()=>{
+  if(hasFusionHost()){window.clearInterval(timer);send('ready');}
+  else if(++attempts>=10){window.clearInterval(timer);showHostHelp();}
+ },200);
+});
+</script></html>

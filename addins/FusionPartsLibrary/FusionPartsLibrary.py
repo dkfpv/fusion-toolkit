@@ -1,0 +1,245 @@
+"""Fusion Parts Library add-in: download parts (LCSC/JLC, GrabCAD, TraceParts, files) and insert them.
+
+All Fusion API calls happen on the main thread via a custom event; downloads run in worker threads.
+A localhost-only HTTP bridge (127.0.0.1:18768) lets the `fusion-parts` CLI insert parts too.
+"""
+import json
+import os
+import queue
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import adsk.core
+import adsk.fusion
+
+ROOT = str(Path(__file__).resolve().parents[2])
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+HOST, PORT = "127.0.0.1", 18768
+EVENT_ID = "FusionPartsLibrary_MainThread"
+PALETTE_ID = "FusionPartsLibrary_Palette"
+COMMAND_ID = "FusionPartsLibrary_Open"
+_app = _ui = _event = _server = _service = None
+_handlers = []
+_calls = queue.Queue()
+_main_thread = None
+
+
+def _reload_package():
+    """Fusion keeps modules loaded across add-in restarts; reload ours so updates take effect."""
+    import importlib
+    for name in ("config", "downloads", "step_info", "browser", "sources", "catalog", "fusion_ops", "service"):
+        module = sys.modules.get("fusion_parts." + name)
+        if module:
+            importlib.reload(module)
+    from fusion_parts import fusion_ops, service
+    return fusion_ops, service
+
+
+def run_on_main(fn, timeout=600):
+    """Run fn() on Fusion's main thread and return its result (call from worker threads only)."""
+    if threading.current_thread() is _main_thread:
+        return fn()
+    box = queue.Queue()
+    _calls.put((fn, box))
+    _app.fireCustomEvent(EVENT_ID, "")
+    ok, value = box.get(timeout=timeout)
+    if not ok:
+        raise value
+    return value
+
+
+class _Host:
+    def run_on_main(self, fn):
+        return run_on_main(fn)
+
+    def publish(self, state):
+        def send():
+            palette = _ui.palettes.itemById(PALETTE_ID)
+            if palette:
+                palette.sendInfoToHTML("state", json.dumps(state))
+        if threading.current_thread() is _main_thread:
+            send()
+        else:
+            _calls.put((send, None))
+            _app.fireCustomEvent(EVENT_ID, "")
+
+    def insert(self, part):
+        return _ops.insert(_app, _ui, part)
+
+    def open_part(self, part):
+        return _ops.open_part(_app, part)
+
+    def save_to_cloud(self, part, project):
+        return _ops.save_to_cloud(_app, part, project)
+
+    def pick_file(self):
+        dialog = _ui.createFileDialog()
+        dialog.title = "Choose a 3D model or ZIP to add to the library"
+        dialog.filter = "3D models (*.step;*.stp;*.iges;*.igs;*.sat;*.smt;*.f3d;*.stl;*.zip);;All files (*.*)"
+        return dialog.filename if dialog.showOpen() == adsk.core.DialogResults.DialogOK else None
+
+    def pick_folder(self):
+        dialog = _ui.createFolderDialog()
+        dialog.title = "Choose where the parts library lives"
+        return dialog.folder if dialog.showDialog() == adsk.core.DialogResults.DialogOK else None
+
+    def reveal(self, path):
+        if sys.platform == "darwin":
+            subprocess.Popen(["open", "-R", path] if os.path.isfile(path) else ["open", path])
+        elif sys.platform == "win32":
+            subprocess.Popen(["explorer", "/select,", path] if os.path.isfile(path) else ["explorer", path])
+
+
+_ops = None
+
+
+class _MainThreadEvent(adsk.core.CustomEventHandler):
+    def notify(self, args):
+        for _ in range(32):
+            try:
+                fn, box = _calls.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                value = fn()
+                if box is not None:
+                    box.put((True, value))
+            except Exception as exc:
+                if box is not None:
+                    box.put((False, exc))
+
+
+def _show_palette():
+    palette = _ui.palettes.itemById(PALETTE_ID)
+    if not palette:
+        palette = _ui.palettes.add(PALETTE_ID, "Parts Library",
+                                   Path(__file__).with_name("panel.html").as_uri(),
+                                   True, True, True, 420, 720)
+        handler = _PaletteHandler()
+        palette.incomingFromHTML.add(handler)
+        _handlers.append(handler)
+        palette.dockingState = adsk.core.PaletteDockingStates.PaletteDockStateRight
+    palette.isVisible = True
+    _Host().publish(_service.state())
+
+
+class _PaletteHandler(adsk.core.HTMLEventHandler):
+    def notify(self, args):
+        if args.action == "response":
+            return
+        try:
+            data = json.loads(args.data or "{}")
+            result = _service.handle(args.action, data if isinstance(data, dict) else {})
+        except Exception as exc:
+            result = {"ok": False, "error": str(exc)}
+        args.returnData = json.dumps(result, default=str)
+
+
+class _CommandCreated(adsk.core.CommandCreatedEventHandler):
+    def notify(self, args):
+        handler = _CommandExecute()
+        args.command.execute.add(handler)
+        _handlers.append(handler)
+
+
+class _CommandExecute(adsk.core.CommandEventHandler):
+    def notify(self, args):
+        _show_palette()
+
+
+class _Bridge(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def _send(self, data, code=200):
+        body = json.dumps(data, default=str).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        try:
+            if self.headers.get("Origin"):
+                raise PermissionError("Browser requests are not accepted")
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length < 1 << 20:
+                raise ValueError("Invalid request size")
+            req = json.loads(self.rfile.read(length))
+            action = str(req.get("action") or "status")
+            if action not in ("status", "list", "get", "insert", "open", "cloud"):
+                raise ValueError("Action not available over the bridge: " + action)
+            self._send(run_on_main(lambda: _service.handle(action, req.get("payload") or {}), timeout=300))
+        except Exception as exc:
+            self._send({"ok": False, "error": str(exc)}, 400)
+
+
+def run(context):
+    global _app, _ui, _event, _server, _service, _ops, _main_thread
+    try:
+        _app = adsk.core.Application.get()
+        _ui = _app.userInterface
+        _main_thread = threading.current_thread()
+        _ops, service = _reload_package()
+        _service = service.Service(_Host())
+        try:
+            _app.unregisterCustomEvent(EVENT_ID)
+        except Exception:
+            pass
+        _event = _app.registerCustomEvent(EVENT_ID)
+        handler = _MainThreadEvent()
+        _event.add(handler)
+        _handlers.append(handler)
+
+        definition = _ui.commandDefinitions.itemById(COMMAND_ID)
+        if definition:
+            definition.deleteMe()
+        definition = _ui.commandDefinitions.addButtonDefinition(
+            COMMAND_ID, "Parts Library", "Download parts from LCSC/JLC, GrabCAD, TraceParts or files and insert them.")
+        handler = _CommandCreated()
+        definition.commandCreated.add(handler)
+        _handlers.append(handler)
+        panel = _ui.allToolbarPanels.itemById("SolidScriptsAddinsPanel")
+        if panel and not panel.controls.itemById(COMMAND_ID):
+            panel.controls.addCommand(definition).isPromoted = True
+
+        try:
+            _server = ThreadingHTTPServer((HOST, PORT), _Bridge)
+            _server.daemon_threads = True
+            threading.Thread(target=_server.serve_forever, daemon=True).start()
+        except OSError:
+            _server = None  # port busy (another copy running): the panel still works
+    except Exception as exc:
+        if _ui:
+            _ui.messageBox("Parts Library could not start: " + str(exc))
+
+
+def stop(context):
+    global _server
+    if _server:
+        _server.shutdown()
+        _server.server_close()
+        _server = None
+    try:
+        _app.unregisterCustomEvent(EVENT_ID)
+    except Exception:
+        pass
+    if _ui:
+        panel = _ui.allToolbarPanels.itemById("SolidScriptsAddinsPanel")
+        control = panel.controls.itemById(COMMAND_ID) if panel else None
+        if control:
+            control.deleteMe()
+        definition = _ui.commandDefinitions.itemById(COMMAND_ID)
+        if definition:
+            definition.deleteMe()
+        palette = _ui.palettes.itemById(PALETTE_ID)
+        if palette:
+            palette.deleteMe()
+    _handlers.clear()

@@ -1,0 +1,170 @@
+"""Exercise the Fusion adapter contract with minimal SDK doubles; no live document is touched."""
+import importlib.util
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest.mock import Mock,patch
+
+from kicad_fusion_sync import core
+
+
+class Attributes:
+    def __init__(self): self.data={}
+    def add(self,g,k,v):
+        item=types.SimpleNamespace(value=v)
+        item.deleteMe=lambda:self.data.pop((g,k),None)
+        self.data[g,k]=item
+    def itemByName(self,g,k): return self.data.get((g,k))
+
+
+class Matrix:
+    def __init__(self): self.data=[[float(i==j) for j in range(4)] for i in range(4)]
+    @classmethod
+    def create(cls): return cls()
+    def copy(self):
+        x=Matrix();x.data=[r[:] for r in self.data];return x
+    def getCell(self,i,j):return self.data[i][j]
+    def setCell(self,i,j,v):self.data[i][j]=v
+    def invert(self):
+        for i in range(3):self.data[i][3]=-self.data[i][3]
+        return True
+    def setToRotation(self,*args): pass
+    @property
+    def translation(self): return None
+    @translation.setter
+    def translation(self,v):
+        for i in range(3):self.data[i][3]=v[i]
+
+
+class Items(list):
+    @property
+    def count(self): return len(self)
+    def item(self,i):return self[i]
+
+
+class Occurrence:
+    def __init__(self,parent,name,transform=None):
+        self.nativeObject=None;self.parent=parent;self.name=name;self.fullPathName=name;self.attributes=Attributes()
+        self.transform2=transform or Matrix();self.childOccurrences=Items();self.isGrounded=False;self.isLightBulbOn=True
+        self.component=types.SimpleNamespace(name=name,bRepBodies=Items(),sketches=Items())
+    def deleteMe(self): self.parent.remove(self)
+
+
+class Occurrences(Items):
+    def addNewComponent(self,transform):
+        o=Occurrence(self,'new',transform);self.append(o);return o
+
+
+class AdapterTests(unittest.TestCase):
+    def setUp(self):
+        handlers=('CommandCreatedEventHandler','CommandEventHandler','CustomEventHandler','HTMLEventHandler')
+        sdk=types.ModuleType('adsk'); c=types.ModuleType('adsk.core'); f=types.ModuleType('adsk.fusion')
+        for n in handlers:setattr(c,n,object)
+        c.Matrix3D=Matrix;c.Point3D=types.SimpleNamespace(create=lambda *v:v);c.Vector3D=c.Point3D
+        f.Sketch=object;f.Design=types.SimpleNamespace(cast=lambda x:x)
+        f.DesignIntentTypes=types.SimpleNamespace(PartDesignIntentType=1,HybridDesignIntentType=3)
+        sdk.core=c;sdk.fusion=f
+        mods=patch.dict(sys.modules,{'adsk':sdk,'adsk.core':c,'adsk.fusion':f});mods.start();self.addCleanup(mods.stop)
+        file=Path(__file__).parents[2]/'addins/KiCadFusionSync/KiCadFusionSync.py'
+        spec=importlib.util.spec_from_file_location('adapter_under_test',file);self.a=importlib.util.module_from_spec(spec);spec.loader.exec_module(self.a)
+        root=types.SimpleNamespace(occurrences=Occurrences(),attributes=Attributes())
+        self.design=types.SimpleNamespace(rootComponent=root,designIntent=1)
+        self.a._app=types.SimpleNamespace(activeProduct=self.design,importManager=Mock(),activeDocument=types.SimpleNamespace(name='Test'))
+        self.a._app.importManager.importToTarget.return_value=True
+        self.a._ui=types.SimpleNamespace(activeCommand='SelectCommand')
+        self.a._core=lambda:core
+        self.a._create_interface_sketch=Mock(return_value={'ok':True})
+        self.payload=dict(board_name='Board',pcb_file='/tmp/Board.kicad_pcb',step_file='/tmp/Board.step',interface={})
+    def test_legacy_attribute_group_is_read_and_cleared(self):
+        entity=types.SimpleNamespace(attributes=Attributes())
+        entity.attributes.add('Legacy','kicad_uuid','legacy')
+        self.assertEqual(self.a._attr(entity,'kicad_uuid').value,'legacy')
+        entity.attributes.add(self.a.ATTR_GROUP,'kicad_uuid','new')
+        self.assertEqual(self.a._attr(entity,'kicad_uuid').value,'new')
+        self.a._del_attr(entity,'kicad_uuid')
+        self.assertIsNone(self.a._attr(entity,'kicad_uuid'))
+    def test_part_document_converts_to_hybrid_before_import(self):
+        r=self.a._import_board(self.payload)
+        self.assertTrue(r['ok']);self.assertEqual(self.design.designIntent,3)
+        self.assertEqual(len(self.design.rootComponent.occurrences),1)
+    def test_duplicate_import_rejected(self):
+        self.a._import_board(self.payload)
+        with self.assertRaisesRegex(ValueError,'already imported'):self.a._import_board(self.payload)
+        self.assertEqual(len(self.design.rootComponent.occurrences),1)
+    def test_failed_import_removes_staging_container(self):
+        self.a._app.importManager.importToTarget.return_value=False
+        with self.assertRaises(RuntimeError):self.a._import_board(self.payload)
+        self.assertEqual(len(self.design.rootComponent.occurrences),0)
+    def test_rebuild_retains_previous_container_and_transform(self):
+        self.a._import_board(self.payload);old=self.design.rootComponent.occurrences[0]
+        old.transform2.setCell(0,3,12)
+        self.a._import_board(self.payload,replace=True)
+        self.assertFalse(old.isLightBulbOn)
+        self.assertIsNotNone(old.attributes.itemByName('KiCadSync','sync_history'))
+        current=self.a._find_pcb_container_occurrence(self.design.rootComponent,'Board')
+        self.assertEqual(current.transform2.getCell(0,3),12)
+    def test_failed_rebuild_preserves_active_old_geometry(self):
+        self.a._import_board(self.payload);old=self.design.rootComponent.occurrences[0]
+        self.a._create_interface_sketch.side_effect=RuntimeError('sketch failed')
+        with self.assertRaises(RuntimeError):self.a._import_board(self.payload,replace=True)
+        self.assertTrue(old.isLightBulbOn);self.assertFalse(old.attributes.itemByName('KiCadSync','sync_history'))
+        self.assertEqual(len(self.design.rootComponent.occurrences),1)
+    def test_rebuild_deferred_during_active_command(self):
+        self.a._import_board(self.payload);self.a._ui.activeCommand='MoveCommand'
+        with self.assertRaisesRegex(ValueError,'Finish'):self.a._import_board(self.payload,replace=True)
+    def test_watcher_waits_for_stable_save_and_notifies_once(self):
+        with tempfile.TemporaryDirectory() as td:
+            p=Path(td)/'Board.kicad_pcb';p.write_text('saved version')
+            self.a._get_active_pcb_info=lambda:{'pcb_file':str(p)}
+            data={'ok':True,'incoming':[{'ref':'J1'}]}
+            def refresh(visible=False):
+                self.a._last_watch_signature=(str(p),core.sha256_file(p));return data
+            self.a._refresh=refresh;self.a._publish=Mock()
+            self.a._poll_changes();self.a._publish.assert_not_called()
+            self.a._poll_changes();self.a._publish.assert_called_once_with(data,True)
+            self.a._poll_changes();self.a._publish.assert_called_once()
+    def test_watcher_does_not_interrupt_active_command(self):
+        self.a._ui.activeCommand='SketchCommand';self.a._get_active_pcb_info=Mock()
+        self.a._poll_changes();self.a._get_active_pcb_info.assert_not_called()
+    def test_inprocess_core_restores_bridge_on_failure(self):
+        original=core.call_fusion_bridge
+        with self.assertRaises(AttributeError):self.a._core_call('unknown_function')
+        self.assertIs(core.call_fusion_bridge,original)
+    def test_substrate_detection_handles_fusion_duplicate_name_suffix(self):
+        o=Occurrence([], 'default_PCB (2)')
+        self.assertTrue(self.a._is_substrate(o))
+        o.component.name='ConnectorPCB'
+        self.assertFalse(self.a._is_substrate(o))
+    def test_pending_positions_are_captured_before_feature_recompute(self):
+        self.design.snapshots=Mock(hasPendingSnapshot=True)
+        self.a._capture_pending_positions(self.design)
+        self.design.snapshots.add.assert_called_once()
+    def test_no_position_snapshot_added_when_nothing_moved(self):
+        self.design.snapshots=Mock(hasPendingSnapshot=False)
+        self.a._capture_pending_positions(self.design)
+        self.design.snapshots.add.assert_not_called()
+    def test_placement_receive_does_not_snapshot_and_revert_pending_moves(self):
+        root=self.design.rootComponent
+        container=Occurrence(root.occurrences,'Board_PCBA');root.occurrences.append(container)
+        container.attributes.add('Legacy','kicad_board_name','Board')
+        part=Occurrence(container.childOccurrences,'C2');container.childOccurrences.append(part)
+        part.component.bRepBodies=Items([object()]);part.attributes.add('Legacy','kicad_uuid','c2')
+        self.design.snapshots=Mock(hasPendingSnapshot=True)
+        self.design.snapshots.add.side_effect=lambda:part.transform2.setCell(0,3,1)
+        self.a._extract_pcb_state=lambda payload:{'occurrences':[dict(kicad_uuid='c2',kx_mm=part.transform2.getCell(0,3)*10,ky_mm=0,yaw_deg=0)]}
+        result=self.a._apply_placements(dict(board_name='Board',changes=[dict(uuid='c2',ref='C2',kx_mm=20,ky_mm=0,yaw_deg=0)]))
+        self.assertTrue(result['ok']);self.assertEqual(part.transform2.getCell(0,3),2)
+        self.design.snapshots.add.assert_not_called()
+    def test_missing_geometry_does_not_guess_another_container(self):
+        self.assertIsNone(self.a._find_pcb_container_occurrence(self.design.rootComponent,'Missing'))
+    def test_board_layer_detection_separates_silkscreen_from_substrate(self):
+        silk=Occurrence([],'default_silkscreen (1)')
+        self.assertFalse(self.a._is_substrate(silk))
+        self.assertTrue(self.a._is_board_layer(silk))
+        sub=Occurrence([],'default_PCB (1)')
+        self.assertTrue(self.a._is_substrate(sub))
+        self.assertFalse(self.a._is_board_layer(sub))
+
+if __name__=='__main__':unittest.main()

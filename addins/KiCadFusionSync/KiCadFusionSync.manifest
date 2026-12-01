@@ -1,0 +1,13 @@
+{
+  "autodeskProduct": "Fusion360",
+  "type": "addin",
+  "id": "fusion-toolkit.kicad-fusion-sync",
+  "author": "fusion-toolkit",
+  "description": {
+    "": "Keep a KiCad PCB and its Fusion 3D assembly in sync: import, review changes, receive or send placements and board outline, roll back."
+  },
+  "version": "2.0.0",
+  "runOnStartup": true,
+  "supportedOS": "mac",
+  "editEnabled": true
+}

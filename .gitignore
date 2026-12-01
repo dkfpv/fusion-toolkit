@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.fusion-sync/
+.DS_Store
+*.egg-info/
+build/
+dist/

@@ -1,0 +1,13 @@
+{
+  "autodeskProduct": "Fusion360",
+  "type": "addin",
+  "id": "fusion-toolkit.parts-library",
+  "author": "fusion-toolkit",
+  "description": {
+    "": "Parts Library: download 3D parts from LCSC/JLC, GrabCAD, TraceParts or files into a local library and insert them into any design."
+  },
+  "version": "2.0.0",
+  "runOnStartup": true,
+  "supportedOS": "mac|windows",
+  "editEnabled": true
+}

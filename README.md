@@ -1,0 +1,80 @@
+# Fusion toolkit
+
+Two add-ins for **Autodesk Fusion** that work with any project, need no programming and no AI:
+
+1. **KiCad ↔ Fusion sync.** Bring a KiCad board into Fusion as a 3D assembly, then keep the two in step: move a connector or change the board outline on either side, review what changed, and send or receive just the changes you pick. Every change to the PCB file is snapshotted so it can be rolled back.
+2. **Parts Library.** Paste an LCSC/JLCPCB part number (`C2040`), a GrabCAD or TraceParts link, a link to a STEP file, or pick a file, and the part is downloaded into a library folder on your computer with its manufacturer, MPN and size, then inserted into your design. Next time it's one click from the library list.
+
+Optional extras: command-line tools (`kicad-fusion-sync`, `fusion-parts`) and two Claude skills, so an AI assistant can drive the same tools, for example to tidy and categorise your parts library. Nothing depends on them.
+
+## Install (macOS)
+
+You need Fusion, and KiCad 10 or newer for the PCB sync. Python 3 comes with macOS's developer tools; if a window asks to install them, accept.
+
+1. Download this repository (green **Code** button → **Download ZIP**, or `git clone`) and put the folder somewhere permanent, for example `Documents/fusion-toolkit`. The add-ins run from this folder.
+2. Double-click **`Install.command`**. If macOS says it can't be opened, right-click it → **Open** → **Open**.
+3. Restart Fusion. In **Utilities → Add-Ins**, you'll now see **Parts Library** and the **KiCad: …** buttons. If they don't appear, open **Utilities → Add-Ins → Scripts and Add-Ins**, select **FusionPartsLibrary** and **KiCadFusionSync**, click **Run**, and tick **Run on Startup**.
+
+To remove: double-click **`Uninstall.command`**. Your parts library and PCB snapshots stay.
+
+Windows: the Parts Library add-in works (run `python install.py --only parts`); the KiCad sync has only been used on macOS.
+
+## Using the Parts Library
+
+Open **Utilities → Add-Ins → Parts Library**.
+
+- **Add a part**: paste one of these into the box, optionally give it a name and category, and click **Add part**:
+  - an LCSC/JLCPCB number like `C2040` or a product link: the 3D model, MPN, manufacturer and package come from EasyEDA;
+  - a **GrabCAD** or **TraceParts** link: a browser window opens and the download is clicked for you. The first time, sign in under **Settings and sign-in**; the sign-in is remembered. If the site asks you to pick a format or accept something, do it in that window; the panel waits for the file;
+  - a direct link to a `.step`/`.zip` file, `latest` (newest CAD file in your Downloads), or use **Choose file…**.
+- **Insert into current design** (on by default) puts the part at the origin and opens the Move tool so you can drag it into place.
+- **Also save to Fusion cloud** stores it as a Fusion design in a cloud project (default *Parts Library*), so it can be inserted by reference and shared with your team.
+- The **Library** list has search, **Insert**, **Open** (as its own design), **Show file**, **Save to cloud** and **Remove** (moves the part to a `.trash` folder).
+
+The library is a normal folder (default `Documents/Fusion Parts Library`, change it in Settings): one folder per part with the model, a `part.json` and any datasheets, plus an `index.csv` you can open in a spreadsheet. Put it in iCloud/Dropbox/git to share it. Details: [docs/parts-library.md](docs/parts-library.md).
+
+## Using the KiCad sync
+
+1. Save your board in KiCad. In Fusion, open or create the design that should hold the board, then **Utilities → Add-Ins → KiCad: Import & Link PCB…** and pick the `.kicad_pcb`.
+2. Keep working. When you save the PCB in KiCad, the **KiCad: Sync Panel** opens and lists the incoming changes. When you move components or edit the board outline sketch in Fusion, **Check for changes** lists them as outgoing.
+3. Tick what you want and click **Receive selected changes** (KiCad → Fusion) or **Send selected changes** (Fusion → KiCad). If both sides changed the same part you choose which one wins.
+4. After sending, reload the board in KiCad (File → Revert) and run DRC.
+
+New or deleted footprints and changed 3D models need **Geometry and recovery → Rebuild geometry from KiCad**. **Rollback PCB** restores the file from before the last send. Details and limits: [docs/kicad-sync/README.md](docs/kicad-sync/README.md).
+
+## Command line and AI assistants (optional)
+
+`install.py` links two commands into `~/.local/bin`:
+
+```sh
+fusion-parts add C2040 --category semiconductors --insert
+fusion-parts list usb
+fusion-parts edit C2040 --name "RP2040 MCU"
+kicad-fusion-sync diff ~/boards/main/main.kicad_pcb
+kicad-fusion-sync push ~/boards/main/main.kicad_pcb --dry-run
+```
+
+Run `python3 install.py --skills` to also link the skills in [`skills/`](skills) into `~/.claude/skills` (Claude Code) or `--codex` for `~/.codex/skills`. They teach an assistant to use these commands safely: preview before syncing, never delete parts, ask before resolving conflicts.
+
+## What's in the repository
+
+```
+addins/KiCadFusionSync/     Fusion add-in: KiCad sync panel and bridge (port 18766)
+addins/FusionPartsLibrary/  Fusion add-in: Parts Library panel and bridge (port 18768)
+kicad_fusion_sync/          KiCad parsing, three-way diff, safe PCB writes, snapshots
+fusion_parts/               downloads (EasyEDA, browser, links), library folder, Fusion insert
+bin/                        command-line entry points
+skills/                     optional Claude skills
+tests/                      automated tests (python3 -m unittest discover -s tests -t .)
+```
+
+Everything is Python standard library: no `pip install`. Both bridges listen only on `127.0.0.1` and refuse requests from web pages.
+
+## Development
+
+```sh
+python3 -m unittest discover -s tests -t .
+node tests/parts/panel.test.js
+```
+
+Fusion-side code is tested against a small fake of the Fusion API; the real-Fusion checks are listed in [docs/testing.md](docs/testing.md).
