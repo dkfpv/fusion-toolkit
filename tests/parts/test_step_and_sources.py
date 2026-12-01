@@ -56,6 +56,14 @@ class SourceTests(TempHome):
         for source, kind in cases.items():
             self.assertEqual(sources.classify(source), kind, source)
 
+    def test_portal_parts_are_named_after_their_page(self):
+        meta = sources.portal_meta("https://grabcad.com/library/mecanum-1", "grabcad", "  Mecanum wheel\n shaft ")
+        self.assertEqual((meta["name"], meta["supplier"]), ("Mecanum wheel shaft", "GrabCAD"))
+        meta = sources.portal_meta("https://www.traceparts.com/en/product/x?CatalogPath=A&PartNumber=P70-2200045",
+                                   "traceparts", "")
+        self.assertEqual((meta["name"], meta["mpn"], meta["supplier"]), ("P70-2200045", "P70-2200045", "TraceParts"))
+        self.assertNotIn("name", sources.portal_meta("https://grabcad.com/library/x", "grabcad", None))
+
     def test_lcsc_code_takes_the_part_number_at_the_end_of_a_link(self):
         url = "https://www.lcsc.com/product-detail/Capacitors_Samsung-CL05B104KO5NNNC-C0402_C1525.html"
         self.assertEqual(sources.lcsc_code(url), "C1525")
@@ -131,6 +139,9 @@ class FakePage:
         self.url, self.navigated, self.clicks = self.urls[0], [], 0
 
     def evaluate(self, expr):
+        if "querySelector('h1')" in expr:
+            self.titles = getattr(self, "titles", 0) + 1
+            return "Pogo pin"
         if expr == "location.href":
             if self.urls:
                 self.url = self.urls.pop(0)
@@ -158,7 +169,8 @@ class DriveDownloadTests(TempHome):
 
         def sleep(s):
             now[0] += s
-        found = browser.drive_download(page, self.URL, downloads.snapshot([dest]), timeout, messages.append,
+        self.info = {}
+        found = browser.drive_download(page, self.URL, downloads.snapshot([dest]), timeout, messages.append, info=self.info,
                                        sleep=sleep, clock=lambda: now[0], poll_s=1, retry_s=2,
                                        via_sign_in=via_sign_in)
         return found, messages
@@ -173,6 +185,7 @@ class DriveDownloadTests(TempHome):
         found, messages = self.run_drive(page)
         self.assertEqual(found.name, "pogo.stp")
         self.assertEqual(page.clicks, 2)
+        self.assertEqual(page.titles, 1, "the page title is read once, before the first click")
         self.assertIn("Chose STEP AP214…", messages)
 
     def test_sign_in_pauses_then_returns_to_the_part_and_clicks(self):
@@ -208,6 +221,12 @@ class DriveDownloadTests(TempHome):
         with self.assertRaisesRegex(TimeoutError, "Finish the download"):
             self.run_drive(page, timeout=20)
         self.assertGreater(page.clicks, 3)
+
+    def test_timeout_on_the_sign_in_page_says_so(self):
+        page = FakePage(self, ["https://www.traceparts.com/en/sign-in"], lambda p: {"clicked": False})
+        with self.assertRaisesRegex(TimeoutError, r"not signed in to TraceParts yet \(waited 30\d s\)"):
+            self.run_drive(page, timeout=180, via_sign_in=True)
+        self.assertEqual(page.clicks, 0)
 
     def test_sign_in_detection(self):
         from fusion_parts import browser

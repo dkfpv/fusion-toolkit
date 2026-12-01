@@ -138,6 +138,19 @@ def fetch_url(url: str, workdir: Path, on_progress: Callable[[str], None] | None
     return Fetched(path, "url", url)
 
 
+def portal_meta(url: str, site: str | None, title: str | None) -> dict[str, Any]:
+    """Name a portal part after its page, not the file inside the download (often another language)."""
+    meta: dict[str, Any] = {"supplier": browser.SITE_NAMES.get(site or "", site or ""), "supplier_url": url}
+    query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    part_number = (query.get("PartNumber") or [""])[0].strip()  # TraceParts links carry it
+    if part_number:
+        meta["mpn"] = part_number
+    name = " ".join((title or "").split()) or part_number
+    if name:
+        meta["name"] = name
+    return meta
+
+
 def fetch(source: str, workdir: Path, on_progress: Callable[[str], None] | None = None) -> Fetched:
     source = source.strip().strip('"').strip("'")
     if not source:
@@ -147,8 +160,9 @@ def fetch(source: str, workdir: Path, on_progress: Callable[[str], None] | None 
         return fetch_lcsc(source, workdir)
     if kind == "portal":
         site = browser.portal_for(source)
-        return Fetched(browser.download(source, workdir, on_progress), site or "portal", source,
-                       {"supplier": browser.SITE_NAMES.get(site or "", site or ""), "supplier_url": source})
+        page: dict[str, Any] = {}
+        path = browser.download(source, workdir, on_progress, info=page)
+        return Fetched(path, site or "portal", source, portal_meta(source, site, page.get("title")))
     if kind == "url":
         return fetch_url(source, workdir, on_progress)
     if kind == "latest":

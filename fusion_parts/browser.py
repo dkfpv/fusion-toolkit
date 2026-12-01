@@ -98,6 +98,9 @@ _CLICK_DOWNLOAD_JS = r"""
 })()
 """
 
+# The part's title on its page (GrabCAD: <h1>); read just before the download click.
+_PAGE_TITLE_JS = "((document.querySelector('h1') || {}).innerText || '').trim().slice(0, 120)"
+
 _SIGN_IN_PATH = re.compile(r"/(sign[-_]?in|log[-_]?in|signin|login)(/|$)", re.IGNORECASE)
 SITE_NAMES = {"grabcad": "GrabCAD", "traceparts": "TraceParts", "3dcontentcentral": "3D ContentCentral",
               "snapeda": "SnapEDA", "ultralibrarian": "Ultra Librarian"}
@@ -297,16 +300,18 @@ def _settled(path: Path, sleep: Callable[[float], None], poll_s: float) -> bool:
 def drive_download(ws: Any, url: str, before: dict[Path, dict[str, float]], timeout_s: float,
                    say: Callable[[str], None], sleep: Callable[[float], None] = time.sleep,
                    clock: Callable[[], float] = time.monotonic, poll_s: float = 1.0,
-                   retry_s: float = 2.5, via_sign_in: bool = False) -> Path:
+                   retry_s: float = 2.5, via_sign_in: bool = False, info: dict[str, Any] | None = None) -> Path:
     """Click the page's download control until a file arrives, handling a sign-in on the way.
 
     With ``via_sign_in`` the tab starts on the site's sign-in page: a signed-in user is redirected
     away from it and the part page is opened straight away. A sign-in page brings the window to the
     front, tells the user, and restarts the timeout; once the user is through, the part page is
-    opened (if the site did not return there itself) and the download is clicked.
+    opened (if the site did not return there itself) and the download is clicked. The page's
+    part title goes into ``info["title"]``.
     """
     site = SITE_NAMES.get(portal_for(url) or "", "the site")
-    deadline = clock() + timeout_s
+    started = clock()
+    deadline = started + timeout_s
     next_try = clock() + retry_s
     need_part, clicked, told_sign_in, told_missing = via_sign_in, False, False, False
     attempts = 0
@@ -337,6 +342,8 @@ def drive_download(ws: Any, url: str, before: dict[Path, dict[str, float]], time
             elif not clicked:
                 need_part = False
                 attempts += 1
+                if info is not None and not info.get("title"):
+                    info["title"] = ws.evaluate(_PAGE_TITLE_JS) or ""
                 result = ws.evaluate(_CLICK_DOWNLOAD_JS) or {}
                 if result.get("clicked"):
                     clicked = True
@@ -348,15 +355,19 @@ def drive_download(ws: Any, url: str, before: dict[Path, dict[str, float]], time
                     told_missing = True
                     say("Couldn't find the download button. Finish the download in the browser window; I'm waiting.")
         sleep(poll_s)
+    waited = int(clock() - started)
+    if need_part and told_sign_in:
+        raise TimeoutError(f"You're not signed in to {site} yet (waited {waited} s). Sign in in the download "
+                           "window, then add the part again.")
     raise TimeoutError(
-        f"No CAD download appeared within {int(timeout_s)} s. "
+        f"No CAD download appeared within {waited} s. "
         "Finish the download in the browser (sign in or pick STEP format if asked), then try again, "
         "or add the downloaded file directly."
     )
 
 
 def download(url: str, dest_dir: Path, on_progress: Callable[[str], None] | None = None,
-             mode: str | None = None, timeout_s: float | None = None) -> Path:
+             mode: str | None = None, timeout_s: float | None = None, info: dict[str, Any] | None = None) -> Path:
     """Open `url`, trigger or wait for its CAD download, and return the downloaded file."""
     cfg = config.load()
     mode = mode or cfg["browser_mode"]
@@ -384,7 +395,11 @@ def download(url: str, dest_dir: Path, on_progress: Callable[[str], None] | None
             login = (PORTALS.get(portal_for(url) or "") or {}).get("login")
             ws.call("Page.navigate", {"url": login or url})
             say("Opened the download window…")
-            found = drive_download(ws, url, before, timeout_s, say, via_sign_in=bool(login))
+            found = drive_download(ws, url, before, timeout_s, say, via_sign_in=bool(login), info=info)
+            try:  # done with this tab; on failure it stays open so the user can finish by hand
+                ws.call("Page.close")
+            except Exception:
+                pass
         finally:
             ws.close()
 
