@@ -34,7 +34,7 @@ class Occurrences(list):
         return self[i]
 
     def addByInsert(self, data_file, matrix, ref):
-        occ = types.SimpleNamespace(component=Component(data_file.name))
+        occ = types.SimpleNamespace(component=Component(data_file.name), isGroundToParent=True)
         self.append(occ)
         return occ
 
@@ -68,7 +68,7 @@ class FusionOpsTests(TempHome):
                                             snapshots=types.SimpleNamespace(hasPendingSnapshot=False))
         importer = MagicMock()
         importer.importToTarget.side_effect = lambda opts, target: target.occurrences.append(
-            types.SimpleNamespace(component=Component())) or True
+            types.SimpleNamespace(component=Component(), isGroundToParent=True)) or True
         self.app = types.SimpleNamespace(activeProduct=self.design, importManager=importer,
                                          data=MagicMock())
         self.step = self.write("Part.step", STEP)
@@ -85,6 +85,13 @@ class FusionOpsTests(TempHome):
         self.assertTrue(res["switched_to_hybrid"])
         self.assertEqual(self.design.designIntent, 3)
         ui.commandDefinitions.itemById.assert_called_with("FusionMoveCommand")
+
+    def test_insert_leaves_the_part_movable(self):
+        # Fusion grounds the first component of a design; the Move tool then refuses to move it.
+        self.ops.insert(self.app, MagicMock(), self.part())
+        self.app.data.findFileById.return_value = types.SimpleNamespace(name="Relay v1")
+        self.ops.insert(self.app, None, self.part(fusion_cloud={"data_file_id": "urn:1"}))
+        self.assertEqual([o.isGroundToParent for o in self.root.occurrences], [False, False])
 
     def test_insert_prefers_cloud_and_falls_back(self):
         self.app.data.findFileById.return_value = types.SimpleNamespace(name="Relay v1")

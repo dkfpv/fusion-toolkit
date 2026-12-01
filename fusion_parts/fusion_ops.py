@@ -98,6 +98,10 @@ def insert(app: Any, ui: Any, part: dict[str, Any], move: bool = True) -> dict[s
     if occurrence is None:
         raise RuntimeError("Fusion did not create a component for this part.")
 
+    try:  # Fusion grounds the first component of a design, and Move then refuses to move it
+        occurrence.isGroundToParent = False
+    except Exception:
+        pass
     component = occurrence.component
     try:
         component.name = str(part.get("name") or component.name)
