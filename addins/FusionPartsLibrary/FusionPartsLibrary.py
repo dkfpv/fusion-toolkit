@@ -181,12 +181,41 @@ class _Bridge(BaseHTTPRequestHandler):
             self._send({"ok": False, "error": str(exc)}, 400)
 
 
+def _stop_previous_copies(context):
+    """Fusion can run this add-in twice (e.g. from its folder and from the AddIns symlink) or reload it
+    without calling stop(). Stop any earlier copy: otherwise it keeps the port while this copy takes the
+    main-thread event, and every bridge request waits forever."""
+    this_file = Path(__file__).resolve()
+    me = sys.modules.get(__name__)
+    for module in list(sys.modules.values()):
+        filename = getattr(module, "__file__", None)
+        if module is me or not filename:
+            continue
+        try:
+            same = Path(filename).resolve() == this_file
+        except (OSError, ValueError):
+            continue
+        if same and callable(getattr(module, "stop", None)):
+            try:
+                module.stop(context)
+            except Exception:
+                pass
+    # A server whose module was replaced without stop() is still serving on our port.
+    for thread in threading.enumerate():
+        server = getattr(getattr(thread, "_target", None), "__self__", None)
+        if (isinstance(server, ThreadingHTTPServer) and server is not _server
+                and server.server_address == (HOST, PORT)):
+            server.shutdown()
+            server.server_close()
+
+
 def run(context):
     global _app, _ui, _event, _server, _service, _ops, _main_thread
     try:
         _app = adsk.core.Application.get()
         _ui = _app.userInterface
         _main_thread = threading.current_thread()
+        _stop_previous_copies(context)
         _ops, service = _reload_package()
         _service = service.Service(_Host())
         try:

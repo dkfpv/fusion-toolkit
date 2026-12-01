@@ -113,6 +113,7 @@ class AddinTests(TempHome):
         adsk = fake_adsk()
         self.fired = []
         app = MagicMock()
+        self.app = app
         app.fireCustomEvent.side_effect = lambda *a: self.fired.append(a) or self.pump()
         adsk.core.Application = types.SimpleNamespace(get=lambda: app)
         p = patch.dict(sys.modules, {"adsk": adsk, "adsk.core": adsk.core, "adsk.fusion": adsk.fusion})
@@ -121,6 +122,8 @@ class AddinTests(TempHome):
         spec = importlib.util.spec_from_file_location(
             "parts_addin_under_test", ROOT / "addins/FusionPartsLibrary/FusionPartsLibrary.py")
         self.addin = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = self.addin
+        self.addCleanup(sys.modules.pop, spec.name, None)
         spec.loader.exec_module(self.addin)
         self.addin.PORT = 0  # any free port
         self.addin.run({})
@@ -128,7 +131,29 @@ class AddinTests(TempHome):
         self.event_handler = app.registerCustomEvent.return_value.add.call_args.args[0]
 
     def pump(self):
-        self.event_handler.notify(None)
+        # The most recently registered handler owns the custom event, as in Fusion.
+        self.app.registerCustomEvent.return_value.add.call_args.args[0].notify(None)
+
+    def test_second_copy_replaces_the_first(self):
+        # Fusion can run the add-in twice (its own folder and the AddIns symlink). The second copy must
+        # stop the first, or the first's bridge waits forever on a main-thread event it no longer owns.
+        link = self.tmp / "AddIns" / "FusionPartsLibrary"
+        link.parent.mkdir()
+        link.symlink_to(ROOT / "addins/FusionPartsLibrary")
+        spec = importlib.util.spec_from_file_location("parts_addin_second_copy", link / "FusionPartsLibrary.py")
+        second = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = second
+        self.addCleanup(sys.modules.pop, spec.name, None)
+        spec.loader.exec_module(second)
+        second.PORT = 0
+        second.run({})
+        self.addCleanup(second.stop, {})
+        self.assertIsNone(self.addin._server)
+        port = second._server.server_address[1]
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/", data=json.dumps({"action": "list"}).encode(),
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            self.assertTrue(json.loads(r.read())["ok"])
 
     def test_palette_and_bridge(self):
         from fusion_parts import config
