@@ -148,7 +148,7 @@ def fetch(source: str, workdir: Path, on_progress: Callable[[str], None] | None 
     if kind == "portal":
         site = browser.portal_for(source)
         return Fetched(browser.download(source, workdir, on_progress), site or "portal", source,
-                       {"supplier": {"grabcad": "GrabCAD", "traceparts": "TraceParts"}.get(site or "", site or "")})
+                       {"supplier": browser.SITE_NAMES.get(site or "", site or ""), "supplier_url": source})
     if kind == "url":
         return fetch_url(source, workdir, on_progress)
     if kind == "latest":

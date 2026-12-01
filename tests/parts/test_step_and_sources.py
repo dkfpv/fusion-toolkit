@@ -148,7 +148,7 @@ class FakePage:
 class DriveDownloadTests(TempHome):
     URL = "https://www.traceparts.com/en/product/pogo?CatalogPath=X&Product=1"
 
-    def run_drive(self, page, timeout=60):
+    def run_drive(self, page, timeout=60, via_sign_in=False):
         from fusion_parts import browser, downloads
         dest = self.tmp / "dl"
         dest.mkdir()
@@ -159,7 +159,8 @@ class DriveDownloadTests(TempHome):
         def sleep(s):
             now[0] += s
         found = browser.drive_download(page, self.URL, downloads.snapshot([dest]), timeout, messages.append,
-                                       sleep=sleep, clock=lambda: now[0], poll_s=1, retry_s=2)
+                                       sleep=sleep, clock=lambda: now[0], poll_s=1, retry_s=2,
+                                       via_sign_in=via_sign_in)
         return found, messages
 
     def drop(self, page):
@@ -184,6 +185,23 @@ class DriveDownloadTests(TempHome):
         self.assertEqual(page.navigated, [self.URL])
         self.assertTrue(any("Sign in to TraceParts" in m for m in messages))
         self.assertEqual(sum("Sign in to" in m for m in messages), 1, "the sign-in hint is shown once")
+
+    def test_signed_in_user_goes_from_sign_in_page_straight_to_the_part(self):
+        # The site redirects a signed-in user away from its sign-in page (GrabCAD: /login -> /dashboard).
+        page = FakePage(self, ["https://www.traceparts.com/en"], lambda p: self.drop(p))
+        found, messages = self.run_drive(page, via_sign_in=True)
+        self.assertEqual(page.navigated, [self.URL])
+        self.assertFalse(any("Sign in" in m for m in messages))
+        self.assertEqual(found.name, "pogo.stp")
+
+    def test_signed_out_user_is_asked_to_sign_in_before_the_part_opens(self):
+        sign_in = "https://www.traceparts.com/en/sign-in"
+        page = FakePage(self, [sign_in, sign_in, "https://www.traceparts.com/en/my-account"], lambda p: self.drop(p))
+        found, messages = self.run_drive(page, via_sign_in=True, timeout=600)
+        self.assertTrue(messages[0].startswith("Sign in to TraceParts"))
+        self.assertIn("Signed in. Opening the part page…", messages)
+        self.assertEqual(page.navigated, [self.URL])
+        self.assertEqual(page.clicks, 1, "nothing is clicked on the sign-in or account pages")
 
     def test_times_out_with_advice(self):
         page = FakePage(self, [self.URL], lambda p: {"clicked": False})

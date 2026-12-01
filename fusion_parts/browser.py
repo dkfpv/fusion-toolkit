@@ -85,12 +85,14 @@ _CLICK_DOWNLOAD_JS = r"""
   }
   const els = [...document.querySelectorAll('a,button,[role="button"],input[type="button"],input[type="submit"]')];
   const label = e => text(e).toLowerCase();
-  const wanted = [/^download files?$/, /download (cad|step|3d|model)/, /^download$/, /^télécharger/];
+  // English labels only: ads on these pages ("Télécharger – extension pour Mac") must never match.
+  const wanted = [/^download files?$/, /^download (cad|step|3d|model)/, /^download$/];
   for (const re of wanted) {
     const el = els.find(e => re.test(label(e)) && visible(e));
     if (el) { el.click(); return {clicked: true, text: label(el)}; }
   }
-  const link = els.find(e => /\.(step|stp|zip)(\?|$)/i.test(e.getAttribute('href') || ''));
+  const sameSite = e => { try { return new URL(e.href, location.href).hostname.endsWith(host.replace(/^www\./, '')); } catch (_) { return false; } };
+  const link = els.find(e => /\.(step|stp|zip)(\?|$)/i.test(e.getAttribute('href') || '') && sameSite(e));
   if (link) { link.click(); return {clicked: true, href: link.getAttribute('href')}; }
   return {clicked: false, title: document.title};
 })()
@@ -295,16 +297,18 @@ def _settled(path: Path, sleep: Callable[[float], None], poll_s: float) -> bool:
 def drive_download(ws: Any, url: str, before: dict[Path, dict[str, float]], timeout_s: float,
                    say: Callable[[str], None], sleep: Callable[[float], None] = time.sleep,
                    clock: Callable[[], float] = time.monotonic, poll_s: float = 1.0,
-                   retry_s: float = 2.5) -> Path:
+                   retry_s: float = 2.5, via_sign_in: bool = False) -> Path:
     """Click the page's download control until a file arrives, handling a sign-in on the way.
 
-    A sign-in page pauses the clicking (and restarts the timeout); once the user is signed in the
-    part page is opened again if the site did not return there by itself, and the click is retried.
+    With ``via_sign_in`` the tab starts on the site's sign-in page: a signed-in user is redirected
+    away from it and the part page is opened straight away. A sign-in page brings the window to the
+    front, tells the user, and restarts the timeout; once the user is through, the part page is
+    opened (if the site did not return there itself) and the download is clicked.
     """
     site = SITE_NAMES.get(portal_for(url) or "", "the site")
     deadline = clock() + timeout_s
     next_try = clock() + retry_s
-    clicked = signing_in = told_missing = False
+    need_part, clicked, told_sign_in, told_missing = via_sign_in, False, False, False
     attempts = 0
     while clock() < deadline:
         files = downloads.new_files(before)
@@ -316,17 +320,22 @@ def drive_download(ws: Any, url: str, before: dict[Path, dict[str, float]], time
             next_try = clock() + retry_s
             here = ws.evaluate("location.href") or ""
             if is_sign_in_page(here):
-                if not signing_in:
+                if not told_sign_in:
+                    told_sign_in = True
+                    try:
+                        ws.call("Page.bringToFront")
+                    except Exception:
+                        pass
                     say(f"Sign in to {site} in the download window. The download continues after you sign in.")
                     deadline = clock() + max(timeout_s, 300)
-                signing_in, clicked = True, False
-            elif signing_in and not _same_page(here, url):
+                need_part, clicked = True, False
+            elif need_part and not _same_page(here, url):
                 ws.call("Page.navigate", {"url": url})
-                say("Signed in. Opening the part page again…")
-                signing_in, attempts = False, 0
+                say("Signed in. Opening the part page…" if told_sign_in else "Opening the part page…")
+                need_part, told_sign_in, attempts = False, False, 0
                 next_try = clock() + 2 * retry_s
             elif not clicked:
-                signing_in = False
+                need_part = False
                 attempts += 1
                 result = ws.evaluate(_CLICK_DOWNLOAD_JS) or {}
                 if result.get("clicked"):
@@ -370,9 +379,12 @@ def download(url: str, dest_dir: Path, on_progress: Callable[[str], None] | None
             ws.call("Page.enable")
             ws.call("Browser.setDownloadBehavior",
                     {"behavior": "allow", "downloadPath": str(dest_dir), "eventsEnabled": True})
-            ws.call("Page.navigate", {"url": url})
-            say("Opened the page in the download browser…")
-            found = drive_download(ws, url, before, timeout_s, say)
+            # Start at the site's sign-in page: signed-in users are redirected straight on, others
+            # sign in first (and are told so) instead of finding out after the download click.
+            login = (PORTALS.get(portal_for(url) or "") or {}).get("login")
+            ws.call("Page.navigate", {"url": login or url})
+            say("Opened the download window…")
+            found = drive_download(ws, url, before, timeout_s, say, via_sign_in=bool(login))
         finally:
             ws.close()
 
