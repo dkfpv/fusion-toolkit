@@ -75,16 +75,16 @@ def main(argv: list[str] | None = None) -> int:
                            on_progress=lambda m: print(m, file=sys.stderr))
             result: dict[str, Any] = {"ok": True, "part": part}
             if args.cloud:
-                result["cloud"] = bridge.call("cloud", {"id": part["id"]})
+                result["cloud"] = bridge.call("cloud", {"id": part["id"], "library": str(lib.root)})
             if args.insert:
-                result["insert"] = bridge.call("insert", {"id": part["id"]})
+                result["insert"] = bridge.call("insert", {"id": part["id"], "library": str(lib.root)})
         elif args.cmd == "list":
             result = {"ok": True, "library": str(lib.root), "parts": lib.parts(" ".join(args.query) or None, args.category)}
         elif args.cmd == "show":
             result = {"ok": True, "part": lib.get(args.id)}
         elif args.cmd in ("insert", "open", "cloud"):
             lib.get(args.id)  # fail early with a clear message
-            result = bridge.call(args.cmd, {"id": args.id})
+            result = bridge.call(args.cmd, {"id": args.id, "library": str(lib.root)})
         elif args.cmd == "remove":
             result = lib.remove(args.id)
         elif args.cmd == "edit":

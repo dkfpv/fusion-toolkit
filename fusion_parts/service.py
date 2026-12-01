@@ -15,6 +15,7 @@ from __future__ import annotations
 import threading
 import time
 import traceback
+from pathlib import Path
 from typing import Any
 
 from . import browser, config
@@ -60,11 +61,21 @@ class Service:
         self.job = dict(self.job or {}, **fields, updated=time.time())
         self._publish()
 
+    def _library_for(self, data: dict[str, Any]) -> Library:
+        """The library a request names (the command line may use another one than the add-in), else ours."""
+        root = data.get("library")
+        if not root:
+            return self.library()
+        path = Path(str(root)).expanduser()
+        if not path.is_dir():
+            raise ValueError(f"{path} is not a parts library.")
+        return Library(path)
+
     def _part(self, data: dict[str, Any]) -> dict[str, Any]:
         part_id = str(data.get("id") or "").strip()
         if not part_id:
             raise ValueError("No part selected.")
-        return self.library().get(part_id)
+        return self._library_for(data).get(part_id)
 
     # ---------- entry point ----------
     def handle(self, action: str, data: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -93,7 +104,7 @@ class Service:
         if action == "open":
             return self.host.open_part(self._part(data))
         if action == "cloud":
-            return self._cloud(self._part(data))
+            return self._cloud(self._part(data), self._library_for(data))
         if action == "reveal":
             part = self._part(data)
             self.host.reveal(part.get("model_path") or part["folder"])
@@ -166,11 +177,11 @@ class Service:
         res = browser.open_login(str(data.get("portal") or "grabcad"))
         self._set_job(state="done", message=res.get("message", "Opened."))
 
-    def _cloud(self, part: dict[str, Any]) -> dict[str, Any]:
+    def _cloud(self, part: dict[str, Any], lib: Library | None = None) -> dict[str, Any]:
         project = config.load()["cloud_project"]
         res = self.host.save_to_cloud(part, project)
         if res.get("ok") and res.get("data_file_id"):
-            self.library().update(part["id"], fusion_cloud={
+            (lib or self.library()).update(part["id"], fusion_cloud={
                 "project": res.get("project"), "folder": res.get("folder"), "data_file_id": res["data_file_id"]})
             self._publish()
         return res

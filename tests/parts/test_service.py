@@ -105,6 +105,16 @@ class ServiceTests(TempHome):
         with self.assertRaises(ValueError):
             self.svc.handle("delete_everything")
 
+    def test_part_actions_use_the_library_the_caller_names(self):
+        other = self.tmp / "other-library"
+        Library(other).add_file(self.write("Cap.step", STEP))
+        with self.assertRaises(KeyError):
+            self.svc.handle("insert", {"id": "CAP"})
+        self.svc.handle("insert", {"id": "CAP", "library": str(other)})
+        self.assertEqual(self.host.inserted, ["CAP"])
+        with self.assertRaisesRegex(ValueError, "not a parts library"):
+            self.svc.handle("insert", {"id": "CAP", "library": str(self.tmp / "missing")})
+
     def test_settings(self):
         self.svc.handle("settings", {"cloud_project": "Shared Parts", "browser_mode": "manual", "bogus": 1})
         self.assertEqual(self.svc.state()["settings"], {"cloud_project": "Shared Parts", "browser_mode": "manual"})

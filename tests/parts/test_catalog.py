@@ -156,6 +156,17 @@ class CliTests(TempHome):
         self.assertEqual(code, 1)
         self.assertIn("Fusion isn't reachable", out["error"])
 
+    def test_part_actions_tell_fusion_which_library(self):
+        # The add-in has its own library setting; --library / FUSION_PARTS_LIBRARY must reach it.
+        other = self.tmp / "other-library"
+        self.run_cli("--library", str(other), "add", str(self.write("Y.step", STEP)))
+        with patch("fusion_parts.bridge.call", return_value={"ok": True}) as call:
+            code, _ = self.run_cli("--library", str(other), "insert", "Y")
+            self.run_cli("--library", str(other), "add", str(self.write("Z.step", STEP)), "--insert")
+        self.assertEqual(code, 0)
+        self.assertEqual(call.call_args_list[0].args, ("insert", {"id": "Y", "library": str(other.resolve())}))
+        self.assertEqual(call.call_args_list[1].args[1]["library"], str(other.resolve()))
+
     def test_settings(self):
         code, out = self.run_cli("settings", "--cloud-project", "My Parts", "--browser-mode", "manual")
         self.assertEqual(out["settings"]["cloud_project"], "My Parts")
