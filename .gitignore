@@ -5,3 +5,6 @@ __pycache__/
 *.egg-info/
 build/
 dist/
+# Written by Fusion when an add-in is opened for editing/debugging
+addins/*/.env
+addins/*/.vscode/
