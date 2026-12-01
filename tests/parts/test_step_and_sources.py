@@ -248,14 +248,15 @@ class DriveDownloadTests(TempHome):
     def test_locked_format_stops_at_once_instead_of_waiting(self):
         page = FakePage(self, [self.URL], lambda p: {"clicked": False, "locked": "STEP AP214",
                                                      "why": "CAD format available in the PRO plan"})
-        with self.assertRaisesRegex(PermissionError, r"STEP AP214 is locked \(CAD format available in the PRO plan\)"):
+        with self.assertRaisesRegex(PermissionError, r"only available on a paid TraceParts plan.*locked for your account "
+                                                     r"\(.CAD format available in the PRO plan.\)"):
             self.run_drive(page, timeout=600)
         self.assertEqual(page.clicks, 1)
 
     def test_used_up_download_limit_stops_at_once(self):
         text = "6 / 6 CAD downloads from limited catalogs 0 remaining Download limit renews every 24 hours"
         page = FakePage(self, [self.URL], lambda p: {"clicked": False, "limit": text})
-        with self.assertRaisesRegex(PermissionError, r"download limit is used up: .6 / 6 CAD downloads.*renews"):
+        with self.assertRaisesRegex(PermissionError, r"used up your free TraceParts downloads for now \(.6 / 6 CAD downloads.*renews"):
             self.run_drive(page, timeout=600)
 
     def test_unsolved_captcha_times_out_with_its_own_message(self):

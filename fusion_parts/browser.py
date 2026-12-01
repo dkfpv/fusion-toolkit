@@ -415,14 +415,13 @@ def drive_download(ws: Any, url: str, before: dict[Path, dict[str, float]], time
                     say(f"{site} is preparing the file…")
                 elif result.get("limit"):
                     raise PermissionError(
-                        f"{site} says this account's download limit is used up: \u201c{result['limit']}\u201d. "
-                        "Free accounts get a few downloads a day; try again when it renews, or download the "
-                        "model elsewhere.")
+                        f"You've used up your free {site} downloads for now (\u201c{result['limit']}\u201d). "
+                        "Try again when the limit renews, or get the model elsewhere and add it with Choose file\u2026")
                 elif result.get("locked"):
-                    why = f" ({result['why']})" if result.get("why") else ""
+                    why = f" (\u201c{result['why']}\u201d)" if result.get("why") else ""
                     raise PermissionError(
-                        f"{site} does not let this account download this part as STEP: {result['locked']} is "
-                        f"locked{why}. Download the model elsewhere, or add a file you already have.")
+                        f"This part is only available on a paid {site} plan: its STEP files are locked for your "
+                        f"account{why}. Get the model elsewhere and add it with Choose file\u2026")
                 elif result.get("captcha"):
                     attempts = 0
                     if not told_captcha:
