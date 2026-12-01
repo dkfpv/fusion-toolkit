@@ -131,7 +131,10 @@ class AddinTests(TempHome):
         self.event_handler.notify(None)
 
     def test_palette_and_bridge(self):
+        from fusion_parts import config
         from fusion_parts.catalog import Library
+        # run() reloads fusion_parts.config; the library must still be inside the temp folder.
+        self.assertTrue(Path(config.load()["library_path"]).is_relative_to(self.tmp))
         Library().add_file(self.write("Fan.step", STEP))
         args = types.SimpleNamespace(action="state", data="{}", returnData=None)
         handler = self.addin._PaletteHandler()

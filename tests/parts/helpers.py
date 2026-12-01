@@ -45,7 +45,10 @@ class TempHome(unittest.TestCase):
                            DEFAULTS=dict(config.DEFAULTS, library_path=str(self.tmp / "library")))
         p.start()
         self.addCleanup(p.stop)
-        env = patch.dict(os.environ, {}, clear=False)
+        # The add-in reloads fusion_parts.config, which drops the patches above; point HOME and
+        # FUSION_TOOLKIT_HOME at the temp folder too so a reloaded config never sees the real home.
+        env = patch.dict(os.environ, {"HOME": str(self.home),
+                                      "FUSION_TOOLKIT_HOME": str(self.home / ".fusion-toolkit")}, clear=False)
         env.start()
         os.environ.pop("FUSION_PARTS_LIBRARY", None)
         self.addCleanup(env.stop)
