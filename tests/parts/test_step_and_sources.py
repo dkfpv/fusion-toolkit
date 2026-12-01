@@ -60,8 +60,9 @@ class SourceTests(TempHome):
         meta = sources.portal_meta("https://grabcad.com/library/mecanum-1", "grabcad", "  Mecanum wheel\n shaft ")
         self.assertEqual((meta["name"], meta["supplier"]), ("Mecanum wheel shaft", "GrabCAD"))
         meta = sources.portal_meta("https://www.traceparts.com/en/product/x?CatalogPath=A&PartNumber=P70-2200045",
-                                   "traceparts", "")
+                                   "traceparts", "Individual Spring Loaded Contact / Pogo Pin, SMT")
         self.assertEqual((meta["name"], meta["mpn"], meta["supplier"]), ("P70-2200045", "P70-2200045", "TraceParts"))
+        self.assertEqual(meta["description"], "Individual Spring Loaded Contact / Pogo Pin, SMT")
         self.assertNotIn("name", sources.portal_meta("https://grabcad.com/library/x", "grabcad", None))
 
     def test_lcsc_code_takes_the_part_number_at_the_end_of_a_link(self):
@@ -139,6 +140,8 @@ class FakePage:
         self.url, self.navigated, self.clicks = self.urls[0], [], 0
 
     def evaluate(self, expr):
+        if "sign ?in|log ?in" in expr:
+            return getattr(self, "signed_out", False)
         if "querySelector('h1')" in expr:
             self.titles = getattr(self, "titles", 0) + 1
             return "Pogo pin"
@@ -153,13 +156,16 @@ class FakePage:
         if method == "Page.navigate":
             self.navigated.append(params["url"])
             self.url = params["url"]
+            if params["url"] == DriveDownloadTests.URL:
+                self.signed_out = False
         return {}
 
 
 class DriveDownloadTests(TempHome):
     URL = "https://www.traceparts.com/en/product/pogo?CatalogPath=X&Product=1"
+    SIGN_IN = "https://www.traceparts.com/en/sign-in"
 
-    def run_drive(self, page, timeout=60, via_sign_in=False):
+    def run_drive(self, page, timeout=60, sign_in=None):
         from fusion_parts import browser, downloads
         dest = self.tmp / "dl"
         dest.mkdir()
@@ -172,7 +178,7 @@ class DriveDownloadTests(TempHome):
         self.info = {}
         found = browser.drive_download(page, self.URL, downloads.snapshot([dest]), timeout, messages.append, info=self.info,
                                        sleep=sleep, clock=lambda: now[0], poll_s=1, retry_s=2,
-                                       via_sign_in=via_sign_in)
+                                       sign_in=sign_in)
         return found, messages
 
     def drop(self, page):
@@ -188,6 +194,17 @@ class DriveDownloadTests(TempHome):
         self.assertEqual(page.titles, 1, "the page title is read once, before the first click")
         self.assertIn("Chose STEP AP214…", messages)
 
+    def test_traceparts_request_then_waits_for_the_prepared_file(self):
+        # Request once, wait while TraceParts prepares the file, then click its "My activity" link.
+        steps = iter([{"clicked": False, "requested": True}, {"clicked": False, "waiting": "preparing"},
+                      {"clicked": False, "waiting": "preparing"}, {"clicked": False, "waiting": "preparing"},
+                      {"clicked": False, "waiting": "preparing"}])
+        page = FakePage(self, [self.URL], lambda p: next(steps, None) or self.drop(p))
+        found, messages = self.run_drive(page)
+        self.assertEqual(found.name, "pogo.stp")
+        self.assertIn("TraceParts is preparing the file…", messages)
+        self.assertFalse(any("Couldn't find" in m for m in messages), "waiting is not a missing button")
+
     def test_sign_in_pauses_then_returns_to_the_part_and_clicks(self):
         sign_in = "https://www.traceparts.com/en/sign-in?ReturnUrl=x"
         # Clicking while signed out lands on the sign-in page; after signing in the site shows its home page.
@@ -199,22 +216,30 @@ class DriveDownloadTests(TempHome):
         self.assertTrue(any("Sign in to TraceParts" in m for m in messages))
         self.assertEqual(sum("Sign in to" in m for m in messages), 1, "the sign-in hint is shown once")
 
-    def test_signed_in_user_goes_from_sign_in_page_straight_to_the_part(self):
-        # The site redirects a signed-in user away from its sign-in page (GrabCAD: /login -> /dashboard).
-        page = FakePage(self, ["https://www.traceparts.com/en"], lambda p: self.drop(p))
-        found, messages = self.run_drive(page, via_sign_in=True)
-        self.assertEqual(page.navigated, [self.URL])
+    def test_signed_in_user_downloads_without_seeing_a_sign_in_page(self):
+        page = FakePage(self, [self.URL], lambda p: self.drop(p))
+        found, messages = self.run_drive(page, sign_in=self.SIGN_IN)
+        self.assertEqual(page.navigated, [])
         self.assertFalse(any("Sign in" in m for m in messages))
         self.assertEqual(found.name, "pogo.stp")
 
-    def test_signed_out_user_is_asked_to_sign_in_before_the_part_opens(self):
-        sign_in = "https://www.traceparts.com/en/sign-in"
-        page = FakePage(self, [sign_in, sign_in, "https://www.traceparts.com/en/my-account"], lambda p: self.drop(p))
-        found, messages = self.run_drive(page, via_sign_in=True, timeout=600)
+    def test_signed_out_user_is_sent_to_sign_in_before_the_download(self):
+        page = FakePage(self, [self.URL, self.SIGN_IN, self.SIGN_IN, "https://www.traceparts.com/en"],
+                        lambda p: self.drop(p))
+        page.signed_out = True  # the part page shows a "Sign in" button
+        found, messages = self.run_drive(page, sign_in=self.SIGN_IN, timeout=600)
+        self.assertEqual(page.navigated, [self.SIGN_IN, self.URL])
         self.assertTrue(messages[0].startswith("Sign in to TraceParts"))
         self.assertIn("Signed in. Opening the part page…", messages)
-        self.assertEqual(page.navigated, [self.URL])
-        self.assertEqual(page.clicks, 1, "nothing is clicked on the sign-in or account pages")
+        self.assertEqual(page.clicks, 1, "nothing is clicked while signed out")
+        self.assertEqual(found.name, "pogo.stp")
+
+    def test_login_url_returns_to_the_part_where_supported(self):
+        from fusion_parts import browser
+        self.assertEqual(browser.login_url("https://grabcad.com/library/x-1"), "https://grabcad.com/login")
+        self.assertEqual(browser.login_url("https://www.traceparts.com/en/product/x?A=1"),
+                         "https://www.traceparts.com/en/sign-in?ReturnUrl=https%3A%2F%2Fwww.traceparts.com%2Fen%2Fproduct%2Fx%3FA%3D1")
+        self.assertIsNone(browser.login_url("https://example.com/a.step"))
 
     def test_times_out_with_advice(self):
         page = FakePage(self, [self.URL], lambda p: {"clicked": False})
@@ -225,7 +250,7 @@ class DriveDownloadTests(TempHome):
     def test_timeout_on_the_sign_in_page_says_so(self):
         page = FakePage(self, ["https://www.traceparts.com/en/sign-in"], lambda p: {"clicked": False})
         with self.assertRaisesRegex(TimeoutError, r"not signed in to TraceParts yet \(waited 30\d s\)"):
-            self.run_drive(page, timeout=180, via_sign_in=True)
+            self.run_drive(page, timeout=180, sign_in=self.SIGN_IN)
         self.assertEqual(page.clicks, 0)
 
     def test_sign_in_detection(self):

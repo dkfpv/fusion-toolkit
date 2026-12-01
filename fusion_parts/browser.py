@@ -35,7 +35,8 @@ CDP_PORT = 19222
 
 PORTALS = {
     "grabcad": {"host": "grabcad.com", "login": "https://grabcad.com/login"},
-    "traceparts": {"host": "traceparts.com", "login": "https://www.traceparts.com/en/sign-in"},
+    "traceparts": {"host": "traceparts.com", "login": "https://www.traceparts.com/en/sign-in",
+                   "return_param": "ReturnUrl"},
     "3dcontentcentral": {"host": "3dcontentcentral.com", "login": "https://www.3dcontentcentral.com/"},
     "snapeda": {"host": "snapeda.com", "login": "https://www.snapeda.com/account/login/"},
     "ultralibrarian": {"host": "ultralibrarian.com", "login": "https://app.ultralibrarian.com/"},
@@ -66,7 +67,12 @@ _CLICK_DOWNLOAD_JS = r"""
   const STEP = [/step\s*ap\s*214/i, /step\s*ap\s*242/i, /step\s*ap\s*203/i, /\bstep\b/i];
   const pick = items => STEP.map(re => items.find(i => re.test(text(i)))).find(Boolean);
   if (host.includes('traceparts.com')) {
-    // Format list (custom dropdown since 2026) and an icon-only download button.
+    // 1. A prepared file shows up under "My activity" as a downloads.traceparts.com link: take it.
+    const product = new URLSearchParams(location.search).get('Product') || '';
+    const ready = [...document.querySelectorAll('a.download-item[href]')].find(a =>
+      /downloads\.traceparts\.com/i.test(a.href) && (!product || (a.dataset.uid || '').includes('[' + product + ']')));
+    if (ready) { ready.click(); return {clicked: true, text: 'TraceParts file'}; }
+    // 2. Pick STEP in the format list (custom dropdown since 2026).
     const items = [...document.querySelectorAll('#dropdown-cad-format .dropdown-item')];
     const label = document.querySelector('#cad-format-display-label');
     if (items.length && !/step/i.test(label ? label.textContent : '')) {
@@ -77,10 +83,13 @@ _CLICK_DOWNLOAD_JS = r"""
       const opt = pick([...(sel.options || [])]);
       if (opt && sel.value !== opt.value) { sel.value = opt.value; sel.dispatchEvent(new Event('change', {bubbles: true})); }
     }
+    // 3. Ask for the file once (each request counts against the account's daily quota), then wait for step 1.
     const btn = document.querySelector('#direct-cad-download');
     if (btn) {
+      if (window.__fusionPartsRequested) return {clicked: false, waiting: 'preparing'};
       if (btn.disabled || btn.classList.contains('disabled')) return {clicked: false, waiting: 'download button disabled'};
-      btn.click(); return {clicked: true, text: 'TraceParts download'};
+      btn.click(); window.__fusionPartsRequested = true;
+      return {clicked: false, requested: true};
     }
   }
   const els = [...document.querySelectorAll('a,button,[role="button"],input[type="button"],input[type="submit"]')];
@@ -98,6 +107,12 @@ _CLICK_DOWNLOAD_JS = r"""
 })()
 """
 
+# A visible "Sign in"/"Log in" control in the page header means the user is signed out.
+_SIGNED_OUT_JS = r"""
+(() => [...document.querySelectorAll('a,button,[role="button"]')].some(e => e.offsetParent !== null &&
+  e.getBoundingClientRect().top < 250 && /^(sign ?in|log ?in)$/i.test((e.innerText || '').trim())))()
+"""
+
 # The part's title on its page (GrabCAD: <h1>); read just before the download click.
 _PAGE_TITLE_JS = "((document.querySelector('h1') || {}).innerText || '').trim().slice(0, 120)"
 
@@ -108,6 +123,15 @@ SITE_NAMES = {"grabcad": "GrabCAD", "traceparts": "TraceParts", "3dcontentcentra
 
 def is_sign_in_page(url: str) -> bool:
     return bool(_SIGN_IN_PATH.search(urllib.parse.urlparse(url or "").path or ""))
+
+
+def login_url(url: str) -> str | None:
+    """The sign-in page of the portal `url` belongs to, returning to `url` where the site supports it."""
+    info = PORTALS.get(portal_for(url) or "")
+    if not info:
+        return None
+    param = info.get("return_param")
+    return info["login"] + (f"?{param}={urllib.parse.quote(url, safe='')}" if param else "")
 
 
 def _same_page(a: str, b: str) -> bool:
@@ -300,20 +324,20 @@ def _settled(path: Path, sleep: Callable[[float], None], poll_s: float) -> bool:
 def drive_download(ws: Any, url: str, before: dict[Path, dict[str, float]], timeout_s: float,
                    say: Callable[[str], None], sleep: Callable[[float], None] = time.sleep,
                    clock: Callable[[], float] = time.monotonic, poll_s: float = 1.0,
-                   retry_s: float = 2.5, via_sign_in: bool = False, info: dict[str, Any] | None = None) -> Path:
+                   retry_s: float = 2.5, sign_in: str | None = None, info: dict[str, Any] | None = None) -> Path:
     """Click the page's download control until a file arrives, handling a sign-in on the way.
 
-    With ``via_sign_in`` the tab starts on the site's sign-in page: a signed-in user is redirected
-    away from it and the part page is opened straight away. A sign-in page brings the window to the
-    front, tells the user, and restarts the timeout; once the user is through, the part page is
-    opened (if the site did not return there itself) and the download is clicked. The page's
-    part title goes into ``info["title"]``.
+    With ``sign_in`` (the portal's sign-in URL), a part page that shows a "Sign in" button sends the
+    tab to the sign-in page first. On a sign-in page the window comes to the front, the user is told,
+    and the timeout restarts; once they are through, the part page is opened again (if the site did
+    not return there itself) and the download is clicked. The page's part title goes into
+    ``info["title"]``.
     """
     site = SITE_NAMES.get(portal_for(url) or "", "the site")
     started = clock()
     deadline = started + timeout_s
     next_try = clock() + retry_s
-    need_part, clicked, told_sign_in, told_missing = via_sign_in, False, False, False
+    need_part, clicked, told_sign_in, told_missing = False, False, False, False
     attempts = 0
     while clock() < deadline:
         files = downloads.new_files(before)
@@ -339,6 +363,9 @@ def drive_download(ws: Any, url: str, before: dict[Path, dict[str, float]], time
                 say("Signed in. Opening the part page…" if told_sign_in else "Opening the part page…")
                 need_part, told_sign_in, attempts = False, False, 0
                 next_try = clock() + 2 * retry_s
+            elif not clicked and sign_in and not told_sign_in and ws.evaluate(_SIGNED_OUT_JS):
+                ws.call("Page.navigate", {"url": sign_in})  # reported on the next check, once it has loaded
+                need_part = True
             elif not clicked:
                 need_part = False
                 attempts += 1
@@ -351,6 +378,10 @@ def drive_download(ws: Any, url: str, before: dict[Path, dict[str, float]], time
                 elif result.get("selected"):
                     say(f"Chose {result['selected']}…")
                     next_try = clock() + 1
+                elif result.get("requested"):
+                    say(f"{site} is preparing the file…")
+                elif result.get("waiting"):
+                    pass
                 elif attempts >= 4 and not told_missing:
                     told_missing = True
                     say("Couldn't find the download button. Finish the download in the browser window; I'm waiting.")
@@ -390,12 +421,10 @@ def download(url: str, dest_dir: Path, on_progress: Callable[[str], None] | None
             ws.call("Page.enable")
             ws.call("Browser.setDownloadBehavior",
                     {"behavior": "allow", "downloadPath": str(dest_dir), "eventsEnabled": True})
-            # Start at the site's sign-in page: signed-in users are redirected straight on, others
-            # sign in first (and are told so) instead of finding out after the download click.
-            login = (PORTALS.get(portal_for(url) or "") or {}).get("login")
-            ws.call("Page.navigate", {"url": login or url})
-            say("Opened the download window…")
-            found = drive_download(ws, url, before, timeout_s, say, via_sign_in=bool(login), info=info)
+            ws.call("Page.navigate", {"url": url})
+            say("Opened the part in the download window…")
+            # A signed-out user is sent to the sign-in page first instead of finding out after the click.
+            found = drive_download(ws, url, before, timeout_s, say, sign_in=login_url(url), info=info)
             try:  # done with this tab; on failure it stays open so the user can finish by hand
                 ws.call("Page.close")
             except Exception:

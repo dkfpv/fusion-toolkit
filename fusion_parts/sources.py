@@ -145,9 +145,13 @@ def portal_meta(url: str, site: str | None, title: str | None) -> dict[str, Any]
     part_number = (query.get("PartNumber") or [""])[0].strip()  # TraceParts links carry it
     if part_number:
         meta["mpn"] = part_number
-    name = " ".join((title or "").split()) or part_number
-    if name:
-        meta["name"] = name
+    title = " ".join((title or "").split())
+    if part_number:  # TraceParts titles are long descriptions; the part number makes a usable name
+        meta["name"] = part_number
+        if title:
+            meta["description"] = title
+    elif title:
+        meta["name"] = title
     return meta
 
 
