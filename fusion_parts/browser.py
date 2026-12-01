@@ -480,7 +480,11 @@ def download(url: str, dest_dir: Path, on_progress: Callable[[str], None] | None
             ws.call("Page.navigate", {"url": url})
             say("Opened the part in the download window…")
             # A signed-out user is sent to the sign-in page first instead of finding out after the click.
-            found = drive_download(ws, url, before, timeout_s, say, sign_in=login_url(url), info=info)
+            try:
+                found = drive_download(ws, url, before, timeout_s, say, sign_in=login_url(url), info=info)
+            except ConnectionError as exc:  # the user closed the tab or the download window
+                raise RuntimeError("The download window or its tab was closed before the file arrived. "
+                                   "Add the part again to retry.") from exc
             try:  # done with this tab; on failure it stays open so the user can finish by hand
                 ws.call("Page.close")
             except Exception:

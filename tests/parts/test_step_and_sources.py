@@ -312,6 +312,19 @@ class DriveDownloadTests(TempHome):
             self.run_drive(page, timeout=180, sign_in=self.SIGN_IN)
         self.assertEqual(page.clicks, 0)
 
+    def test_closed_download_tab_is_explained(self):
+        from fusion_parts import browser
+
+        class Closing(FakePage):
+            def evaluate(self, expr):
+                raise ConnectionError("DevTools connection closed")
+        page = Closing(self, [self.URL], lambda p: None)
+        with patch.object(browser, "ensure_browser"), patch.object(browser, "_open_tab", return_value="ws://x"), \
+                patch.object(browser, "_CDP", return_value=page), patch.object(browser, "find_chrome", return_value="/chrome"):
+            page.close = lambda: None
+            with self.assertRaisesRegex(RuntimeError, "download window or its tab was closed"):
+                browser.download(self.URL, self.tmp / "dl", mode="auto", timeout_s=30)
+
     def test_sign_in_detection(self):
         from fusion_parts import browser
         for url in ("https://grabcad.com/login", "https://www.traceparts.com/en/sign-in?ReturnUrl=a",
