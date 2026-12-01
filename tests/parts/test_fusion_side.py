@@ -173,6 +173,11 @@ class FusionOpsTests(TempHome):
         with self.assertRaisesRegex(ValueError, "Save this design to a Fusion project first"):
             self.ops._folder(self.app, "", "connectors")
 
+    def test_mesh_size_is_in_millimetres(self):
+        cube_cm = ([0, 0, 0, 3.2, 1.45, 3.2], [0, 1, 0], (1, 1, 1))  # Fusion meshes are in cm
+        self.assertEqual(self.ops.mesh_size_mm([cube_cm]), [32.0, 14.5, 32.0])
+        self.assertIsNone(self.ops.mesh_size_mm([]))
+
     def test_insert_errors(self):
         with self.assertRaisesRegex(FileNotFoundError, "missing"):
             self.ops.insert(self.app, None, self.part(model_path=str(self.tmp / "gone.step")))

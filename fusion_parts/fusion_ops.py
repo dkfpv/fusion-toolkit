@@ -1,6 +1,7 @@
 """Operations that run inside Fusion, on its main thread (called by the FusionPartsLibrary add-in)."""
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import time
@@ -342,12 +343,26 @@ def model_meshes(app: Any, path: str) -> list[Any]:
                     pass
 
 
+def mesh_size_mm(meshes: list[Any], scale: float = 10.0) -> list[float] | None:
+    """Bounding-box size of meshes in mm (Fusion meshes are in cm)."""
+    xs, ys, zs = [], [], []
+    for coords, _indices, _color in meshes:
+        xs += coords[0::3]
+        ys += coords[1::3]
+        zs += coords[2::3]
+    if not xs:
+        return None
+    return [round((max(v) - min(v)) * scale, 3) for v in (xs, ys, zs)]
+
+
 def make_preview(app: Any, part: dict[str, Any]) -> dict[str, Any]:
-    """Render preview.png in the part folder from the part's own model."""
+    """Render preview.png in the part folder from the part's model. Parts whose size could not be read
+    from the file (Fusion .f3d archives) get it from the tessellated model too."""
     path = part.get("model_path") or ""
     if not path or not os.path.isfile(path):
         raise FileNotFoundError(f"Model file missing for {part.get('name')}: {path}")
-    if path.lower().endswith(".stl"):
+    from_fusion = not path.lower().endswith(".stl")
+    if not from_fusion:
         meshes = preview.stl_mesh(path)
     elif os.path.splitext(path)[1].lower() in _IMPORTABLE:
         meshes = model_meshes(app, path)
@@ -356,4 +371,14 @@ def make_preview(app: Any, part: dict[str, Any]) -> dict[str, Any]:
     target = os.path.join(part["folder"], preview.PREVIEW_NAME)
     with open(target, "wb") as f:
         f.write(preview.render(meshes))
+    if from_fusion and not part.get("size_mm"):
+        record_path = os.path.join(part["folder"], "part.json")
+        try:
+            with open(record_path, encoding="utf-8") as f:
+                record = json.load(f)
+            record["size_mm"] = mesh_size_mm(meshes)
+            with open(record_path, "w", encoding="utf-8") as f:
+                json.dump(record, f, indent=2, ensure_ascii=False)
+        except (OSError, ValueError):
+            pass
     return {"ok": True, "preview": target, "message": f"Made a preview of {part.get('name')}."}

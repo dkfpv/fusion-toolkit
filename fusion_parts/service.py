@@ -185,6 +185,7 @@ class Service:
             return self._link_project(str(data.get("mode") or "choose"))
         if action == "preview":  # one part, now (main thread)
             res = self.host.make_preview(self._part(data))
+            self._library_for(data).write_index()
             self._publish()
             return res
         if action == "make_previews":
@@ -274,6 +275,7 @@ class Service:
                 self._set_job(message=prefix + "Making a preview…")
                 try:  # a preview is a nicety: never fail the add over it
                     self.host.run_on_main(lambda part=part: self.host.make_preview(lib.get(part["id"])))
+                    lib.write_index()  # the preview may have filled in the size (.f3d)
                 except Exception:
                     pass
             if data.get("insert"):
