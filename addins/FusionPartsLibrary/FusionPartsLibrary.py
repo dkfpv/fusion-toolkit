@@ -120,7 +120,7 @@ def _show_palette():
     if not palette:
         palette = _ui.palettes.add(PALETTE_ID, "Parts Library",
                                    Path(__file__).with_name("panel.html").as_uri(),
-                                   True, True, True, 420, 720)
+                                   True, True, True, 480, 720)
         handler = _PaletteHandler()
         palette.incomingFromHTML.add(handler)
         _handlers.append(handler)

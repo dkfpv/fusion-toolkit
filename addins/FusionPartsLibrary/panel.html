@@ -1,64 +1,115 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Parts Library</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parts Library</title>
 <style>
-:root{font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#e8edf5;background:#22262d;color-scheme:dark;--line:#3e4552;--muted:#aab3c2;--accent:#8cbaff;--card:#2a2f38}
-*{box-sizing:border-box}body{margin:0;padding:14px}h1{font-size:17px;margin:0 0 2px}h2{font-size:13px;margin:0 0 8px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted)}
-.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;margin:12px 0}.muted{color:var(--muted);font-size:12px}
-input,select,button{font:inherit;color:#eef2f8;border-radius:6px;border:1px solid #55627a;min-height:32px}input,select{width:100%;background:#1d2128;padding:6px 8px}
-button{background:#343e50;padding:6px 10px;cursor:pointer}button:hover:not(:disabled){background:#45536a}button:disabled{opacity:.45;cursor:default}
-.primary{background:var(--accent);border-color:var(--accent);color:#10213b;font-weight:600}.primary:hover:not(:disabled){background:#b2d0ff}
-.row{display:flex;gap:8px;align-items:center}.row>*{flex:1}.grow{flex:3}.checks{display:flex;gap:14px;flex-wrap:wrap;margin:8px 0}.checks label{display:flex;gap:5px;align-items:center;color:var(--muted);font-size:12px}.checks input{width:auto;min-height:0}
-label.f{display:block;margin:8px 0 3px;font-size:12px;color:var(--muted)}
-#status{margin-top:8px;font-size:12px;min-height:16px}#status.failed{color:#ffb4bc}#status.done{color:#a6e0bb}
-.part{border-top:1px solid var(--line);padding:9px 0}.part:first-child{border-top:0}.pname{font-weight:600}.pmeta{color:var(--muted);font-size:11.5px;overflow-wrap:anywhere}
-.pactions{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}.pactions button{min-height:26px;padding:3px 9px;font-size:12px}.tag{font-size:10.5px;border:1px solid var(--line);border-radius:10px;padding:0 6px;margin-left:6px;color:#a6e0bb}
-#list{max-height:52vh;overflow:auto}.empty{color:var(--muted);padding:10px 0}details summary{cursor:pointer;color:var(--muted)}#preview{display:none;background:#422b30;border:1px solid #99606c;padding:8px;border-radius:6px}
+/* Same look as the KiCad ↔ Fusion panel (addins/KiCadFusionSync/sync-panel.html). */
+body{font:14px system-ui,sans-serif;color:#22313d;background:#f5f7f9;margin:20px}
+h1{font-size:20px;margin:0 0 4px}.lead{color:#5b6d79;font-size:12px;margin:0 0 4px}
+button,select,input{font:inherit;color:#22313d;border:1px solid #b9c6d0;border-radius:6px;background:white}
+button{padding:8px 11px;cursor:pointer}button:hover:not(:disabled){background:#e5eef5}
+button.primary{background:#12659b;border-color:#12659b;color:white}button.primary:hover:not(:disabled){background:#0f5683}
+button:disabled{opacity:.5;cursor:default}button.small{padding:4px 9px;font-size:12px}
+input[type=text],input[type=search],input:not([type]),select{width:100%;box-sizing:border-box;padding:8px 10px}
+input:focus,select:focus,button:focus-visible{outline:2px solid #9cc3de;outline-offset:1px}
+input[type=checkbox]{accent-color:#12659b;margin:0}
+.card{background:white;border:1px solid #d9e1e7;border-radius:8px;padding:14px;margin:12px 0}
+.card>strong:first-child{display:block;margin-bottom:10px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.actions .primary{flex:1}
+.field{margin-top:10px}.field label{display:block;font-size:12px;color:#5b6d79;margin-bottom:4px}
+.pair{display:flex;gap:8px}.pair>.field{flex:1;min-width:0}
+.checks{display:flex;gap:14px;flex-wrap:wrap;margin-top:12px;font-size:13px}.checks label{display:flex;gap:6px;align-items:center}
+.muted{color:#5b6d79;font-size:12px}.hint{min-height:16px;margin-top:6px}.hint b{color:#22313d;font-weight:600}
+#status{display:none;margin-top:12px;padding:9px 11px;border-radius:6px;font-size:13px;border:1px solid #c9dcea;background:#eef5fb;white-space:pre-wrap}
+#status.running,#status.done,#status.failed,#status.info{display:block}
+#status.running::before{content:"";display:inline-block;width:9px;height:9px;margin-right:8px;border-radius:50%;border:2px solid #12659b;border-right-color:transparent;animation:spin .8s linear infinite;vertical-align:-1px}
+#status.done{background:#eef8f1;border-color:#bfe0c9;color:#1d5b31}#status.failed{background:#fbefee;border-color:#ecc4c0;color:#a62b24}
+@keyframes spin{to{transform:rotate(360deg)}}
+.head{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+#search{margin:2px 0 4px}
+#list{max-height:55vh;overflow:auto}
+.part{border-top:1px solid #e3e9ed;padding:10px 0}.part:first-child{border-top:0}
+.pname{font-weight:600;overflow-wrap:anywhere}.pmeta{color:#5b6d79;font-size:12px;overflow-wrap:anywhere;margin-top:2px}
+.pactions{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+.tag{font-size:11px;font-weight:500;border:1px solid #bfe0c9;background:#eef8f1;color:#1d5b31;border-radius:10px;padding:0 7px;margin-left:6px}
+.remove.armed{border-color:#a62b24;color:#a62b24}
+.empty{color:#5b6d79;padding:8px 0}
+details.card summary{cursor:pointer;font-weight:600}details.card[open] summary{margin-bottom:4px}
+#portals{display:flex;gap:6px;flex-wrap:wrap}
+#libpath{overflow-wrap:anywhere;font-size:12px;color:#5b6d79;flex:1;align-self:center}
 </style></head><body>
-<h1>Parts Library</h1><div class="muted">Download a part once, insert it into any design.</div>
-<p id="preview">Open this panel from Fusion (Utilities → Add-Ins → Parts Library). A normal browser can't talk to Fusion.</p>
+<h1>Parts Library</h1>
+<p class="lead">Download a part once, insert it into any design.</p>
+
+<div class="card" id="preview" role="status" hidden>
+<strong>Open this panel inside Autodesk Fusion</strong>
+<p>This browser preview cannot download parts or talk to Fusion.</p>
+<ol><li>In Fusion, open <strong>Utilities → Add-Ins → Scripts and Add-Ins</strong>.</li>
+<li>Start <strong>FusionPartsLibrary</strong> (restart it if it is already running).</li>
+<li>Choose <strong>Parts Library</strong> from the Add-Ins toolbar.</li></ol>
+</div>
 
 <div class="card">
-  <h2>Add a part</h2>
-  <input id="source" placeholder="C2040 · LCSC/JLC link · GrabCAD or TraceParts link · file link · latest" autocomplete="off">
-  <div class="row" style="margin-top:8px"><input id="name" class="grow" placeholder="Name (optional)"><select id="category"></select></div>
+  <strong>Add a part</strong>
+  <input id="source" placeholder="C2040, a product link or a file link" autocomplete="off" spellcheck="false" aria-describedby="hint">
+  <div id="hint" class="muted hint">LCSC/JLC numbers and links, GrabCAD, TraceParts, direct STEP/ZIP links, <b>latest</b> for your newest download.</div>
+  <div class="pair">
+    <div class="field"><label for="name">Name</label><input id="name" placeholder="From the source"></div>
+    <div class="field"><label for="category">Category</label><input id="category" list="categories" placeholder="uncategorized"><datalist id="categories"></datalist></div>
+  </div>
   <div class="checks"><label><input type="checkbox" id="insert" checked>Insert into current design</label><label><input type="checkbox" id="cloud">Also save to Fusion cloud</label></div>
-  <div class="row"><button id="add" class="primary">Add part</button><button id="addFile">Choose file…</button></div>
+  <div class="actions"><button id="add" class="primary">Add part</button><button id="addFile">Choose file…</button></div>
   <div id="status" role="status" aria-live="polite"></div>
 </div>
 
 <div class="card">
-  <div class="row"><h2 style="margin:0">Library</h2><span id="count" class="muted" style="text-align:right"></span></div>
-  <input id="search" placeholder="Search name, MPN, manufacturer, package…" style="margin:8px 0">
+  <div class="head"><strong>Library</strong><span id="count" class="muted"></span></div>
+  <input id="search" type="search" placeholder="Search name, MPN, manufacturer, package…">
   <div id="list"></div>
 </div>
 
 <details class="card"><summary>Settings and sign-in</summary>
-  <label class="f">Library folder</label><div class="row"><span id="libpath" class="muted grow" style="overflow-wrap:anywhere"></span><button id="chooseLib">Change…</button><button id="revealLib">Open</button></div>
-  <label class="f">Fusion cloud project for “Save to Fusion cloud”</label><input id="cloudProject">
-  <label class="f">How to download from GrabCAD / TraceParts</label>
-  <select id="browserMode"><option value="auto">Dedicated Chrome window (clicks Download for you)</option><option value="manual">My normal browser (I click Download)</option></select>
-  <div class="row" style="margin-top:8px"><button id="saveSettings">Save settings</button></div>
-  <label class="f">Sign in once (kept for future downloads)</label><div id="portals" class="pactions"></div>
+  <div class="field"><label>Sign in once to download from (kept for future downloads)</label><div id="portals"></div></div>
+  <div class="field"><label>Library folder</label><div class="pair"><span id="libpath"></span><button id="chooseLib" class="small">Change…</button><button id="revealLib" class="small">Open</button></div></div>
+  <div class="field"><label for="cloudProject">Fusion cloud project for “Also save to Fusion cloud”</label><input id="cloudProject"></div>
+  <div class="field"><label for="browserMode">GrabCAD / TraceParts downloads</label>
+  <select id="browserMode"><option value="auto">Download window (clicks Download for you)</option><option value="manual">My normal browser (I click Download)</option></select></div>
+  <div class="actions"><button id="saveSettings">Save settings</button></div>
 </details>
 
 <script>
 const $=id=>document.getElementById(id);
-const host=()=>window.adsk&&typeof window.adsk.fusionSendData==='function';
+const host=()=>!!(window.adsk&&typeof window.adsk.fusionSendData==='function');
+const SITES={grabcad:'GrabCAD',traceparts:'TraceParts','3dcontentcentral':'3D ContentCentral',snapeda:'SnapEDA',ultralibrarian:'Ultra Librarian'};
 let state={parts:[],categories:[],settings:{},portals:[],job:null};
+function showPreview(){$('preview').hidden=false;status('Fusion connection required.','failed')}
 async function send(action,data={}){
-  if(!host()){$('preview').style.display='block';return null}
+  if(!host()){showPreview();return null}
   try{const raw=await window.adsk.fusionSendData(action,JSON.stringify(data));const res=typeof raw==='string'&&raw?JSON.parse(raw):raw;
     if(res&&res.ok===false)throw new Error(res.error||'Failed');if(res&&res.message)status(res.message,'done');return res}
   catch(e){status(e.message||String(e),'failed');return null}
 }
-function status(text,kind=''){const s=$('status');s.textContent=text||'';s.className=kind}
+function status(text,kind='info'){const s=$('status');s.textContent=text||'';s.className=text?kind:''}
 function el(tag,text,cls){const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n}
-function btn(label,fn){const b=el('button',label);b.onclick=fn;return b}
-function size(p){return Array.isArray(p.size_mm)?p.size_mm.map(v=>+v.toFixed(2)).join(' × ')+' mm':''}
+function btn(label,fn,cls){const b=el('button',label,cls);b.onclick=fn;return b}
+function size(p){return Array.isArray(p.size_mm)?p.size_mm.map(v=>+(+v).toFixed(2)).join(' × ')+' mm':''}
+// What the pasted text will do, mirroring fusion_parts/sources.py classify().
+function describe(raw){
+  const s=raw.trim().replace(/^["']|["']$/g,'');if(!s)return '';
+  if(/^c\d{2,9}$/i.test(s))return 'LCSC part '+s.toUpperCase()+': 3D model and details from EasyEDA.';
+  if(s.toLowerCase()==='latest')return 'The newest CAD or ZIP file in your Downloads folder.';
+  let u=null;try{if(/^https?:\/\//i.test(s))u=new URL(s)}catch(e){}
+  if(u){const h=u.hostname.toLowerCase();
+    const code=(s.match(/(?<![A-Za-z0-9])C\d{2,9}(?!\d)/gi)||[]).pop();
+    if(/(lcsc|jlcpcb|easyeda)\.com$/.test(h)&&code)return 'LCSC part '+code.toUpperCase()+': 3D model and details from EasyEDA.';
+    for(const [k,name] of Object.entries(SITES))if(h===k+'.com'||h.endsWith('.'+k+'.com'))
+      return name+' link: opens the download window and downloads the STEP file. You may need to sign in to '+name+' there once.';
+    return 'File link: downloaded directly (a web page opens in the download window).'}
+  return 'Local file or folder on this computer.';
+}
 function renderList(){
   const q=$('search').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const parts=state.parts.filter(p=>{const h=[p.id,p.name,p.category,p.manufacturer,p.mpn,p.package,p.supplier].join(' ').toLowerCase();return q.every(w=>h.includes(w))});
-  $('count').textContent=state.parts.length+' parts';
+  $('count').textContent=state.parts.length===1?'1 part':state.parts.length+' parts';
   const list=$('list');list.replaceChildren();
   if(!parts.length){list.append(el('div',state.parts.length?'No matches.':'Your library is empty. Add a part above.','empty'));return}
   for(const p of parts){
@@ -66,31 +117,41 @@ function renderList(){
     if(p.fusion_cloud&&p.fusion_cloud.data_file_id)title.append(el('span','cloud','tag'));
     row.append(title,el('div',[p.category,p.mpn||p.id,p.manufacturer,p.package,size(p)].filter(Boolean).join(' · '),'pmeta'));
     const a=el('div',null,'pactions');
-    a.append(btn('Insert',()=>send('insert',{id:p.id})),btn('Open',()=>send('open',{id:p.id})),btn('Show file',()=>send('reveal',{id:p.id})));
-    if(!(p.fusion_cloud&&p.fusion_cloud.data_file_id))a.append(btn('Save to cloud',()=>{status('Saving to the Fusion cloud…');send('cloud',{id:p.id})}));
-    const rm=btn('Remove',()=>{if(rm.dataset.armed){send('remove',{id:p.id})}else{rm.dataset.armed='1';rm.textContent='Click again to remove'}});a.append(rm);
+    a.append(btn('Insert',()=>{status('Inserting '+p.name+'…','running');send('insert',{id:p.id})},'small primary'),
+             btn('Open',()=>send('open',{id:p.id}),'small'),btn('Show file',()=>send('reveal',{id:p.id}),'small'));
+    if(!(p.fusion_cloud&&p.fusion_cloud.data_file_id))a.append(btn('Save to cloud',()=>{status('Saving '+p.name+' to the Fusion cloud…','running');send('cloud',{id:p.id})},'small'));
+    const rm=btn('Remove',()=>{if(rm.dataset.armed){send('remove',{id:p.id})}else{rm.dataset.armed='1';rm.textContent='Click again to remove';rm.className='small remove armed'}},'small remove');a.append(rm);
     row.append(a);list.append(row);
   }
 }
 function render(s){
-  state=s;$('libpath').textContent=s.library||'';
-  const cat=$('category'),cur=cat.value||'uncategorized';cat.replaceChildren();
-  for(const c of s.categories||[]){const o=el('option',c);o.value=c;cat.append(o)}cat.value=cur;
-  if(document.activeElement!==$('cloudProject'))$('cloudProject').value=(s.settings||{}).cloud_project||'';
-  $('browserMode').value=(s.settings||{}).browser_mode||'auto';
-  const portals=$('portals');portals.replaceChildren();for(const p of s.portals||[])portals.append(btn(p,()=>send('login',{portal:p})));
-  const job=s.job;const busy=job&&job.state==='running';$('add').disabled=$('addFile').disabled=!!busy;
-  if(job&&job.message)status(job.message,job.state==='running'?'':job.state);
+  state=Object.assign({parts:[],categories:[],settings:{},portals:[]},s);$('libpath').textContent=state.library||'';
+  const cats=$('categories');cats.replaceChildren();for(const c of state.categories){const o=el('option');o.value=c;cats.append(o)}
+  if(document.activeElement!==$('cloudProject'))$('cloudProject').value=state.settings.cloud_project||'';
+  $('browserMode').value=state.settings.browser_mode||'auto';
+  const portals=$('portals');portals.replaceChildren();
+  for(const p of state.portals)portals.append(btn(SITES[p]||p,()=>send('login',{portal:p}),'small'));
+  const job=state.job;const busy=!!(job&&job.state==='running');$('add').disabled=$('addFile').disabled=busy;
+  if(job&&job.message)status(job.message,job.state||'info');
   renderList();
 }
-function addPayload(extra={}){return {name:$('name').value,category:$('category').value,insert:$('insert').checked,cloud:$('cloud').checked,...extra}}
-$('add').onclick=async()=>{const source=$('source').value.trim();if(!source){status('Paste a part number, a link or a file path first.','failed');return}
-  status('Working…');const r=await send('add',addPayload({source}));if(r){$('source').value='';$('name').value=''}};
+function addPayload(extra={}){return {name:$('name').value.trim(),category:$('category').value.trim(),insert:$('insert').checked,cloud:$('cloud').checked,...extra}}
+$('add').onclick=async()=>{const source=$('source').value.trim();if(!source){status('Paste a part number, a link or a file path first.','failed');$('source').focus&&$('source').focus();return}
+  status('Starting…','running');const r=await send('add',addPayload({source}));if(r){$('source').value='';$('name').value='';$('hint').textContent=describe('')||$('hint').dataset.idle}};
 $('source').onkeydown=e=>{if(e.key==='Enter')$('add').onclick()};
+$('hint').dataset.idle=$('hint').textContent;
+$('source').oninput=()=>{$('hint').textContent=describe($('source').value)||$('hint').dataset.idle};
 $('addFile').onclick=()=>send('add_file',addPayload());
 $('search').oninput=renderList;
 $('chooseLib').onclick=()=>send('choose_library');$('revealLib').onclick=()=>send('reveal_library');
 $('saveSettings').onclick=()=>send('settings',{cloud_project:$('cloudProject').value.trim(),browser_mode:$('browserMode').value}).then(r=>r&&status('Settings saved.','done'));
 window.fusionJavaScriptHandler={handle(action,data){try{if(action==='state')render(JSON.parse(data))}catch(e){status(e.message,'failed')}return 'OK'}};
-if(host())send('state').then(r=>r&&render(r));else $('preview').style.display='block';
+// Fusion injects window.adsk after the page has started; wait for it (like the KiCad panel) before giving up.
+(function connect(){
+  if(host()){send('state').then(r=>r&&render(r));return}
+  let attempts=0,timer=null;timer=setInterval(()=>{
+    if(host()){clearInterval(timer);send('state').then(r=>r&&render(r))}
+    else if(++attempts>=25){clearInterval(timer);showPreview()}
+  },200);
+})();
 </script></body></html>

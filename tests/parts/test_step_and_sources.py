@@ -56,6 +56,20 @@ class SourceTests(TempHome):
         for source, kind in cases.items():
             self.assertEqual(sources.classify(source), kind, source)
 
+    def test_lcsc_code_takes_the_part_number_at_the_end_of_a_link(self):
+        url = "https://www.lcsc.com/product-detail/Capacitors_Samsung-CL05B104KO5NNNC-C0402_C1525.html"
+        self.assertEqual(sources.lcsc_code(url), "C1525")
+        self.assertEqual(sources.lcsc_code("c2040"), "C2040")
+
+    def test_manufacturer_drops_easyeda_chinese_suffix(self):
+        data = json.loads(json.dumps(EASYEDA))
+        data["result"]["dataStr"]["head"]["c_para"]["Manufacturer"] = "SAMSUNG(三星)"
+        self.assertEqual(sources.parse_easyeda_component(data, "C1")["manufacturer"], "SAMSUNG")
+        data["result"]["dataStr"]["head"]["c_para"]["Manufacturer"] = "Raspberry Pi(树莓派)"
+        self.assertEqual(sources.parse_easyeda_component(data, "C1")["manufacturer"], "Raspberry Pi")
+        data["result"]["dataStr"]["head"]["c_para"]["Manufacturer"] = "TE Connectivity (AMP)"
+        self.assertEqual(sources.parse_easyeda_component(data, "C1")["manufacturer"], "TE Connectivity (AMP)")
+
     def test_parse_easyeda(self):
         meta = sources.parse_easyeda_component(EASYEDA, "C165948")
         self.assertEqual(meta["mpn"], "TYPE-C-31-M-12")
@@ -107,3 +121,80 @@ class SourceTests(TempHome):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FakePage:
+    """A download-browser tab: a scripted URL per step and a click that may drop a file."""
+
+    def __init__(self, test, urls, on_click):
+        self.test, self.urls, self.on_click = test, list(urls), on_click
+        self.url, self.navigated, self.clicks = self.urls[0], [], 0
+
+    def evaluate(self, expr):
+        if expr == "location.href":
+            if self.urls:
+                self.url = self.urls.pop(0)
+            return self.url
+        self.clicks += 1
+        return self.on_click(self)
+
+    def call(self, method, params=None):
+        if method == "Page.navigate":
+            self.navigated.append(params["url"])
+            self.url = params["url"]
+        return {}
+
+
+class DriveDownloadTests(TempHome):
+    URL = "https://www.traceparts.com/en/product/pogo?CatalogPath=X&Product=1"
+
+    def run_drive(self, page, timeout=60):
+        from fusion_parts import browser, downloads
+        dest = self.tmp / "dl"
+        dest.mkdir()
+        self.dest = dest
+        now = [0.0]
+        messages = []
+
+        def sleep(s):
+            now[0] += s
+        found = browser.drive_download(page, self.URL, downloads.snapshot([dest]), timeout, messages.append,
+                                       sleep=sleep, clock=lambda: now[0], poll_s=1, retry_s=2)
+        return found, messages
+
+    def drop(self, page):
+        (self.dest / "pogo.stp").write_text(STEP)
+        return {"clicked": True}
+
+    def test_selects_step_then_clicks(self):
+        steps = iter([{"clicked": False, "selected": "STEP AP214"}])
+        page = FakePage(self, [self.URL], lambda p: next(steps, None) or self.drop(p))
+        found, messages = self.run_drive(page)
+        self.assertEqual(found.name, "pogo.stp")
+        self.assertEqual(page.clicks, 2)
+        self.assertIn("Chose STEP AP214…", messages)
+
+    def test_sign_in_pauses_then_returns_to_the_part_and_clicks(self):
+        sign_in = "https://www.traceparts.com/en/sign-in?ReturnUrl=x"
+        # Clicking while signed out lands on the sign-in page; after signing in the site shows its home page.
+        page = FakePage(self, [self.URL, sign_in, sign_in, "https://www.traceparts.com/en"],
+                        lambda p: self.drop(p) if p.navigated else {"clicked": True})
+        found, messages = self.run_drive(page, timeout=600)
+        self.assertEqual(found.name, "pogo.stp")
+        self.assertEqual(page.navigated, [self.URL])
+        self.assertTrue(any("Sign in to TraceParts" in m for m in messages))
+        self.assertEqual(sum("Sign in to" in m for m in messages), 1, "the sign-in hint is shown once")
+
+    def test_times_out_with_advice(self):
+        page = FakePage(self, [self.URL], lambda p: {"clicked": False})
+        with self.assertRaisesRegex(TimeoutError, "Finish the download"):
+            self.run_drive(page, timeout=20)
+        self.assertGreater(page.clicks, 3)
+
+    def test_sign_in_detection(self):
+        from fusion_parts import browser
+        for url in ("https://grabcad.com/login", "https://www.traceparts.com/en/sign-in?ReturnUrl=a",
+                    "https://www.snapeda.com/account/login/"):
+            self.assertTrue(browser.is_sign_in_page(url), url)
+        for url in (self.URL, "https://grabcad.com/library/login-panel-1", "https://grabcad.com/library"):
+            self.assertFalse(browser.is_sign_in_page(url), url)

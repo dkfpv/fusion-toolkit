@@ -3,20 +3,26 @@ const fs = require('fs'), vm = require('vm'), assert = require('assert'), path =
 const html = fs.readFileSync(path.join(__dirname, '../../addins/FusionPartsLibrary/panel.html'), 'utf8');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
-function setup(withHost = true) {
+function setup(withHost = true, injectAfterTicks = null) {
   const nodes = {}, sent = [];
   const node = (tag = 'div') => ({tag, textContent: '', value: '', checked: false, disabled: false, className: '',
     style: {}, dataset: {}, children: [], append(...c) { this.children.push(...c) }, replaceChildren(...c) { this.children = c }});
   const document = {getElementById: id => nodes[id] ??= node(), createElement: node, activeElement: null};
   nodes.insert = Object.assign(node('input'), {checked: true});
-  const window = withHost ? {adsk: {fusionSendData(action, data) {
+  nodes.hint = Object.assign(node(), {textContent: html.match(/<div id="hint"[^>]*>([^<]*)/)[1] + 'latest'});
+  const adsk = {fusionSendData(action, data) {
     sent.push({action, data: JSON.parse(data)});
     return Promise.resolve(JSON.stringify(action === 'state' ? {ok: true, parts: []} : {ok: true, queued: true}));
-  }}} : {};
-  const ctx = {document, window, JSON, Promise, Array, console};
+  }};
+  const window = withHost ? {adsk} : {};
+  // Fake timers: run an interval's ticks immediately; Fusion may inject window.adsk after a few ticks.
+  let ticks = 0, cleared = false;
+  const setInterval = fn => { cleared = false; while (!cleared && ticks < 100) { ticks++; if (ticks === injectAfterTicks) window.adsk = adsk; fn(); } return 1; };
+  const clearInterval = () => { cleared = true; };
+  const ctx = {document, window, JSON, Promise, Array, Object, URL, console, setInterval, clearInterval};
   vm.createContext(ctx); vm.runInContext(script, ctx);
   const render = s => window.fusionJavaScriptHandler.handle('state', JSON.stringify(s));
-  return {$: id => document.getElementById(id), sent, render};
+  return {$: id => document.getElementById(id), sent, render, ticks: () => ticks};
 }
 
 (async () => {
@@ -60,7 +66,24 @@ function setup(withHost = true) {
   ui.render({parts, categories: [], settings: {}, portals: [], job: {state: 'failed', message: 'No model'}});
   assert.equal(ui.$('add').disabled, false); assert.equal(ui.$('status').className, 'failed');
 
+  // The hint says what a pasted source will do.
+  const hint = v => { ui.$('source').value = v; ui.$('source').oninput(); return ui.$('hint').textContent; };
+  assert.match(hint('c2040'), /LCSC part C2040/);
+  assert.match(hint('https://www.lcsc.com/product-detail/Caps_X-C0402_C1525.html'), /LCSC part C1525/);
+  assert.match(hint('https://grabcad.com/library/m3-nut-1'), /GrabCAD link.*sign in to GrabCAD/);
+  assert.match(hint('https://www.traceparts.com/en/product/x'), /TraceParts link/);
+  assert.match(hint('https://example.com/a.step'), /File link/);
+  assert.match(hint('latest'), /newest CAD/);
+  assert.match(hint(''), /LCSC\/JLC numbers/);
+
+  // Fusion injects window.adsk after the page script starts: the panel waits and then loads its state.
+  const late = setup(false, 3);
+  await Promise.resolve();
+  assert.equal(late.sent[0] && late.sent[0].action, 'state', 'panel connects once Fusion injects its bridge');
+  assert.equal(late.$('preview').hidden, undefined, 'no browser-preview warning inside Fusion');
+
   const preview = setup(false);
-  assert.equal(preview.$('preview').style.display, 'block');
-  console.log('Parts panel: rendering, escaping, search, actions, two-click remove, job state, browser preview OK');
+  assert.equal(preview.$('preview').hidden, false);
+  assert.equal(preview.sent.length, 0);
+  console.log('Parts panel: rendering, escaping, search, actions, two-click remove, job state, source hints, late Fusion bridge, browser preview OK');
 })().catch(e => { console.error(e); process.exit(1); });

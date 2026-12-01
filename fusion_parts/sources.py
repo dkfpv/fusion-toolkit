@@ -52,8 +52,16 @@ def classify(source: str) -> str:
 
 
 def lcsc_code(source: str) -> str | None:
-    m = _LCSC_RE.search(source)
-    return m.group(0).upper() if m else None
+    found = _LCSC_RE.findall(source)
+    return found[-1].upper() if found else None  # LCSC/JLC links end with the part number
+
+
+_CJK_SUFFIX = re.compile(r"\s*[(（][^()（）]*[\u3000-\u9fff][^()（）]*[)）]\s*$")
+
+
+def _clean_name(value: Any) -> str:
+    """EasyEDA appends the Chinese brand name: 'SAMSUNG(三星)' -> 'SAMSUNG'."""
+    return _CJK_SUFFIX.sub("", str(value or "")).strip()
 
 
 def _get(url: str, timeout: float = 45) -> tuple[bytes, str]:
@@ -90,7 +98,7 @@ def parse_easyeda_component(payload: Any, code: str) -> dict[str, Any]:
     return {
         "lcsc": code,
         "name": str(result.get("title") or params.get("name") or code),
-        "manufacturer": params.get("Manufacturer") or "",
+        "manufacturer": _clean_name(params.get("Manufacturer")),
         "mpn": params.get("Manufacturer Part") or "",
         "package": params.get("package") or package.get("title") or "",
         "description": str(result.get("description") or ""),

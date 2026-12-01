@@ -16,6 +16,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import shutil
 import socket
 import struct
@@ -56,20 +57,37 @@ _CHROME_CANDIDATES = {
 
 # Clicks the most likely "download" control. Sites change; when this misses, the user
 # finishes the download in the opened window and the watcher still picks it up.
+# Returns {clicked: bool, ...}; {selected: ...} means a format was picked and the click comes next time.
 _CLICK_DOWNLOAD_JS = r"""
 (() => {
   const host = location.hostname.toLowerCase();
-  const els = [...document.querySelectorAll('a,button,[role="button"],input[type="button"],input[type="submit"]')];
-  const label = e => ((e.innerText || e.value || e.getAttribute('aria-label') || '') + '').trim().toLowerCase();
+  const visible = e => e && e.offsetParent !== null;
+  const text = e => ((e.innerText || e.textContent || e.value || e.getAttribute('aria-label') || e.title || '') + '').trim();
+  const STEP = [/step\s*ap\s*214/i, /step\s*ap\s*242/i, /step\s*ap\s*203/i, /\bstep\b/i];
+  const pick = items => STEP.map(re => items.find(i => re.test(text(i)))).find(Boolean);
   if (host.includes('traceparts.com')) {
-    for (const sel of document.querySelectorAll('select')) {
-      const opt = [...(sel.options || [])].find(o => /step/i.test(o.text || ''));
-      if (opt) { sel.value = opt.value; sel.dispatchEvent(new Event('change', {bubbles: true})); }
+    // Format list (custom dropdown since 2026) and an icon-only download button.
+    const items = [...document.querySelectorAll('#dropdown-cad-format .dropdown-item')];
+    const label = document.querySelector('#cad-format-display-label');
+    if (items.length && !/step/i.test(label ? label.textContent : '')) {
+      const item = pick(items);
+      if (item) { item.click(); return {clicked: false, selected: text(item)}; }
+    }
+    for (const sel of document.querySelectorAll('select')) {  // older layout
+      const opt = pick([...(sel.options || [])]);
+      if (opt && sel.value !== opt.value) { sel.value = opt.value; sel.dispatchEvent(new Event('change', {bubbles: true})); }
+    }
+    const btn = document.querySelector('#direct-cad-download');
+    if (btn) {
+      if (btn.disabled || btn.classList.contains('disabled')) return {clicked: false, waiting: 'download button disabled'};
+      btn.click(); return {clicked: true, text: 'TraceParts download'};
     }
   }
+  const els = [...document.querySelectorAll('a,button,[role="button"],input[type="button"],input[type="submit"]')];
+  const label = e => text(e).toLowerCase();
   const wanted = [/^download files?$/, /download (cad|step|3d|model)/, /^download$/, /^télécharger/];
   for (const re of wanted) {
-    const el = els.find(e => re.test(label(e)) && e.offsetParent !== null);
+    const el = els.find(e => re.test(label(e)) && visible(e));
     if (el) { el.click(); return {clicked: true, text: label(el)}; }
   }
   const link = els.find(e => /\.(step|stp|zip)(\?|$)/i.test(e.getAttribute('href') || ''));
@@ -77,6 +95,20 @@ _CLICK_DOWNLOAD_JS = r"""
   return {clicked: false, title: document.title};
 })()
 """
+
+_SIGN_IN_PATH = re.compile(r"/(sign[-_]?in|log[-_]?in|signin|login)(/|$)", re.IGNORECASE)
+SITE_NAMES = {"grabcad": "GrabCAD", "traceparts": "TraceParts", "3dcontentcentral": "3D ContentCentral",
+              "snapeda": "SnapEDA", "ultralibrarian": "Ultra Librarian"}
+
+
+def is_sign_in_page(url: str) -> bool:
+    return bool(_SIGN_IN_PATH.search(urllib.parse.urlparse(url or "").path or ""))
+
+
+def _same_page(a: str, b: str) -> bool:
+    pa, pb = urllib.parse.urlparse(a or ""), urllib.parse.urlparse(b or "")
+    return (pa.hostname or "").removeprefix("www.") == (pb.hostname or "").removeprefix("www.") and \
+        pa.path.rstrip("/") == pb.path.rstrip("/")
 
 
 def portal_for(url: str) -> str | None:
@@ -247,6 +279,73 @@ def open_login(portal: str) -> dict[str, Any]:
             "message": "Sign in in the window that opened. The session is saved for future downloads."}
 
 
+def _open_tab(port: int = CDP_PORT) -> str:
+    """A new tab for one download, so a sign-in the user is doing in another tab is left alone."""
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/json/new?about:blank", method="PUT")
+    with urllib.request.urlopen(req, timeout=5) as r:
+        return json.loads(r.read().decode())["webSocketDebuggerUrl"]
+
+
+def _settled(path: Path, sleep: Callable[[float], None], poll_s: float) -> bool:
+    size = path.stat().st_size
+    sleep(poll_s)
+    return path.exists() and path.stat().st_size == size
+
+
+def drive_download(ws: Any, url: str, before: dict[Path, dict[str, float]], timeout_s: float,
+                   say: Callable[[str], None], sleep: Callable[[float], None] = time.sleep,
+                   clock: Callable[[], float] = time.monotonic, poll_s: float = 1.0,
+                   retry_s: float = 2.5) -> Path:
+    """Click the page's download control until a file arrives, handling a sign-in on the way.
+
+    A sign-in page pauses the clicking (and restarts the timeout); once the user is signed in the
+    part page is opened again if the site did not return there by itself, and the click is retried.
+    """
+    site = SITE_NAMES.get(portal_for(url) or "", "the site")
+    deadline = clock() + timeout_s
+    next_try = clock() + retry_s
+    clicked = signing_in = told_missing = False
+    attempts = 0
+    while clock() < deadline:
+        files = downloads.new_files(before)
+        if files:
+            if _settled(files[0], sleep, poll_s):
+                return files[0]
+            continue
+        if clock() >= next_try:
+            next_try = clock() + retry_s
+            here = ws.evaluate("location.href") or ""
+            if is_sign_in_page(here):
+                if not signing_in:
+                    say(f"Sign in to {site} in the download window. The download continues after you sign in.")
+                    deadline = clock() + max(timeout_s, 300)
+                signing_in, clicked = True, False
+            elif signing_in and not _same_page(here, url):
+                ws.call("Page.navigate", {"url": url})
+                say("Signed in. Opening the part page again…")
+                signing_in, attempts = False, 0
+                next_try = clock() + 2 * retry_s
+            elif not clicked:
+                signing_in = False
+                attempts += 1
+                result = ws.evaluate(_CLICK_DOWNLOAD_JS) or {}
+                if result.get("clicked"):
+                    clicked = True
+                    say("Clicked the download button; waiting for the file…")
+                elif result.get("selected"):
+                    say(f"Chose {result['selected']}…")
+                    next_try = clock() + 1
+                elif attempts >= 4 and not told_missing:
+                    told_missing = True
+                    say("Couldn't find the download button. Finish the download in the browser window; I'm waiting.")
+        sleep(poll_s)
+    raise TimeoutError(
+        f"No CAD download appeared within {int(timeout_s)} s. "
+        "Finish the download in the browser (sign in or pick STEP format if asked), then try again, "
+        "or add the downloaded file directly."
+    )
+
+
 def download(url: str, dest_dir: Path, on_progress: Callable[[str], None] | None = None,
              mode: str | None = None, timeout_s: float | None = None) -> Path:
     """Open `url`, trigger or wait for its CAD download, and return the downloaded file."""
@@ -263,26 +362,20 @@ def download(url: str, dest_dir: Path, on_progress: Callable[[str], None] | None
     if mode == "manual" or (mode == "auto" and not find_chrome()):
         webbrowser.open(url)
         say("Opened the page in your browser. Download the STEP/ZIP there; I'm watching ~/Downloads.")
+        found = downloads.wait_for_download(before, timeout_s)
     else:
         ensure_browser("about:blank")
-        ws = _CDP(_page())
+        ws = _CDP(_open_tab())
         try:
             ws.call("Page.enable")
             ws.call("Browser.setDownloadBehavior",
                     {"behavior": "allow", "downloadPath": str(dest_dir), "eventsEnabled": True})
             ws.call("Page.navigate", {"url": url})
             say("Opened the page in the download browser…")
-            time.sleep(4)
-            clicked = ws.evaluate(_CLICK_DOWNLOAD_JS) or {}
-            if not clicked.get("clicked"):
-                time.sleep(4)  # single-page apps render late
-                clicked = ws.evaluate(_CLICK_DOWNLOAD_JS) or {}
-            say("Clicked the download button; waiting for the file…" if clicked.get("clicked") else
-                "Couldn't find the download button. Finish the download in the browser window; I'm waiting.")
+            found = drive_download(ws, url, before, timeout_s, say)
         finally:
             ws.close()
 
-    found = downloads.wait_for_download(before, timeout_s)
     if found.parent.resolve() != dest_dir.resolve():
         copy = dest_dir / found.name
         shutil.copy2(found, copy)
