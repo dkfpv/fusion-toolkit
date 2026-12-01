@@ -219,18 +219,32 @@ def save_to_cloud(app: Any, part: dict[str, Any], project_name: str) -> dict[str
                 pass
 
 
-def _body_color(body: Any) -> tuple[int, int, int]:
-    """The first colour of a body's appearance (STEP colours arrive as appearances), else neutral grey."""
+# Appearance properties that hold the visible base colour, best first (Fusion appearance ids).
+_BASE_COLOR_IDS = ("opaque_albedo", "generic_diffuse", "metal_f0", "layered_diffuse", "transparent_color",
+                   "wood_early_color", "concrete_albedo", "stone_color", "ceramic_color", "glazing_transmittance_color")
+_NOT_BASE = ("tint", "emission", "luminance", "glow", "reflect", "specular", "sheen", "highlight")
+
+
+def _appearance_color(appearance: Any) -> tuple[int, int, int] | None:
+    """The base colour of an appearance (STEP colours arrive as appearances). Appearances carry several
+    colour properties (tint, emission, ...): pick the base one."""
     try:
-        props = body.appearance.appearanceProperties
+        props = appearance.appearanceProperties
+        colors = []
         for i in range(props.count):
             prop = adsk.core.ColorProperty.cast(props.item(i))
             color = prop.value if prop else None
             if color is not None:
-                return (int(color.red), int(color.green), int(color.blue))
+                colors.append((str(prop.id or "").lower(), str(prop.name or "").lower(), color))
+        ranked = [c for key in _BASE_COLOR_IDS for c in colors if c[0] == key]
+        ranked += [c for c in colors if c[1] == "color"]
+        ranked += [c for c in colors if not any(word in c[0] + " " + c[1] for word in _NOT_BASE)]
+        if ranked:
+            color = ranked[0][2]
+            return (int(color.red), int(color.green), int(color.blue))
     except Exception:
         pass
-    return preview.DEFAULT_COLOR
+    return None
 
 
 def _transformed(coords: list[float], m: Any) -> list[float]:
@@ -242,37 +256,62 @@ def _transformed(coords: list[float], m: Any) -> list[float]:
     return out
 
 
+def _calc(entity: Any) -> tuple[list[float], list[int]]:
+    """Triangles of a body or face: Fusion's cached display mesh when there is one (fast), else a
+    coarse new tessellation."""
+    mesh = None
+    try:
+        mesh = entity.meshManager.displayMeshes.bestMesh
+    except Exception:
+        mesh = None
+    if mesh is None or not mesh.nodeCount:
+        calc = entity.meshManager.createMeshCalculator()
+        calc.setQuality(adsk.fusion.TriangleMeshQualityOptions.LowQualityTriangleMesh)
+        mesh = calc.calculate()
+    return list(mesh.nodeCoordinatesAsDouble), list(mesh.nodeIndices)
+
+
+def _meshes(body: Any, transform: Any = None) -> list[Any]:
+    """Triangles of a body, one mesh per face so per-face colours show (STEP files often colour faces,
+    e.g. a black IC body with tin pins), in world coordinates."""
+    base = _appearance_color(body.appearance) or preview.DEFAULT_COLOR
+    out = []
+    try:
+        for i in range(body.faces.count):
+            if i % 100 == 99:
+                adsk.doEvents()  # keep Fusion responsive on parts with many faces
+            face = body.faces.item(i)
+            coords, indices = _calc(face)
+            out.append((coords, indices, _appearance_color(face.appearance) or base))
+    except Exception:
+        out = []
+    if not out:
+        coords, indices = _calc(body)
+        out = [(coords, indices, base)]
+    return [(_transformed(c, transform) if transform else c, idx, color) for c, idx, color in out]
+
+
 def model_meshes(app: Any, path: str) -> list[Any]:
-    """Tessellate a model in a hidden, temporary design (closed again without saving)."""
+    """Tessellate a model in a temporary design (hidden where Fusion allows it), closed again without
+    saving; the user's designs are not touched. (TemporaryBRepManager.createFromFile rejects STEP files
+    in current Fusion, and would drop their colours anyway.)"""
     previous = app.activeDocument
     try:
-        doc = app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType, False)  # not shown
-    except TypeError:
+        doc = app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType, False)  # hidden, where supported
+    except Exception:
         doc = app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType)
     try:
         design = adsk.fusion.Design.cast(doc.products.itemByProductType("DesignProductType"))
         _allow_components(design)
         if not app.importManager.importToTarget(_options(app, path), design.rootComponent):
             raise RuntimeError("Fusion could not import the model.")
-        meshes: list[Any] = []
-
-        def add(body: Any, transform: Any) -> None:
-            calc = body.meshManager.createMeshCalculator()
-            calc.setQuality(adsk.fusion.TriangleMeshQualityOptions.LowQualityTriangleMesh)
-            mesh = calc.calculate()
-            coords = list(mesh.nodeCoordinatesAsDouble)
-            meshes.append((_transformed(coords, transform) if transform else coords,
-                           list(mesh.nodeIndices), _body_color(body)))
-
         root = design.rootComponent
-        for i in range(root.bRepBodies.count):
-            add(root.bRepBodies.item(i), None)
+        meshes = [m for i in range(root.bRepBodies.count) for m in _meshes(root.bRepBodies.item(i))]
         for i in range(root.allOccurrences.count):  # proxies in the root context: transform2 is world
             occ = root.allOccurrences.item(i)
-            if not occ.isLightBulbOn:
-                continue
-            for j in range(occ.component.bRepBodies.count):
-                add(occ.component.bRepBodies.item(j), occ.transform2)
+            if occ.isLightBulbOn:
+                meshes += [m for j in range(occ.component.bRepBodies.count)
+                           for m in _meshes(occ.component.bRepBodies.item(j), occ.transform2)]
         return meshes
     finally:
         try:
