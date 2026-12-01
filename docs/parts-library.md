@@ -23,6 +23,12 @@ Two modes, chosen in **Settings and sign-in** (or `fusion-parts settings --brows
 
 Either way, if a site asks you to choose a format (pick STEP), accept a licence or sign in, do it in the window: the add-in just waits (3 minutes by default) for a finished `.step`/`.zip`/… file.
 
+In the dedicated window the add-in also handles these for you:
+
+- **Not signed in**: the part page shows a *Sign in* button, so the window comes to the front on the site's sign-in page and the panel asks you to sign in. The part is opened and downloaded once you are through (the wait restarts and allows at least 5 minutes).
+- **Captcha** (TraceParts sometimes shows one above the format list): the window comes to the front and the panel asks you to solve it. The add-in never fills it in; the download continues once the site enables its download button.
+- **TraceParts limits** on free accounts: a few CAD downloads a day from "limited catalogs" (6 at the time of writing, renewed every 24 hours), and some catalogs (many DIN/ISO/GB standard parts) offer CAD files only on the paid PRO plan. When the limit is used up, or every STEP format is locked, the download stops at once and the panel says so; it does not wait or retry. Each TraceParts download request counts, so the add-in requests a file only once and then waits for TraceParts to prepare it.
+
 Respect each site's terms: models from GrabCAD/TraceParts are for your own use and usually can't be redistributed, so think before committing a library full of them to a public repository.
 
 ## Library folder

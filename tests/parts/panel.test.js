@@ -71,7 +71,7 @@ function setup(withHost = true, injectAfterTicks = null) {
   assert.match(hint('c2040'), /LCSC part C2040/);
   assert.match(hint('https://www.lcsc.com/product-detail/Caps_X-C0402_C1525.html'), /LCSC part C1525/);
   assert.match(hint('https://grabcad.com/library/m3-nut-1'), /GrabCAD link.*sign in to GrabCAD/);
-  assert.match(hint('https://www.traceparts.com/en/product/x'), /TraceParts link/);
+  assert.match(hint('https://www.traceparts.com/en/product/x'), /TraceParts link.*captcha.*few downloads a day.*PRO only/);
   assert.match(hint('https://example.com/a.step'), /File link/);
   assert.match(hint('latest'), /newest CAD/);
   assert.match(hint(''), /LCSC\/JLC numbers/);

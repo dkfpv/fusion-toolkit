@@ -102,7 +102,8 @@ function describe(raw){
     const code=(s.match(/(?<![A-Za-z0-9])C\d{2,9}(?!\d)/gi)||[]).pop();
     if(/(lcsc|jlcpcb|easyeda)\.com$/.test(h)&&code)return 'LCSC part '+code.toUpperCase()+': 3D model and details from EasyEDA.';
     for(const [k,name] of Object.entries(SITES))if(h===k+'.com'||h.endsWith('.'+k+'.com'))
-      return name+' link: opens the download window and downloads the STEP file. You may need to sign in to '+name+' there once.';
+      return name+' link: opens the download window and downloads the STEP file. You may need to sign in to '+name+' there once'+
+        (k==='traceparts'?', and solve a captcha. Free accounts get a few downloads a day, and some catalogs are PRO only.':'.');
     return 'File link: downloaded directly (a web page opens in the download window).'}
   return 'Local file or folder on this computer.';
 }

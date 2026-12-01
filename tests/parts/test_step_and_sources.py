@@ -252,6 +252,12 @@ class DriveDownloadTests(TempHome):
             self.run_drive(page, timeout=600)
         self.assertEqual(page.clicks, 1)
 
+    def test_used_up_download_limit_stops_at_once(self):
+        text = "6 / 6 CAD downloads from limited catalogs 0 remaining Download limit renews every 24 hours"
+        page = FakePage(self, [self.URL], lambda p: {"clicked": False, "limit": text})
+        with self.assertRaisesRegex(PermissionError, r"download limit is used up: .6 / 6 CAD downloads.*renews"):
+            self.run_drive(page, timeout=600)
+
     def test_unsolved_captcha_times_out_with_its_own_message(self):
         page = FakePage(self, [self.URL], lambda p: {"clicked": False, "captcha": True})
         with self.assertRaisesRegex(TimeoutError, r"captcha was not solved \(waited 30\d s\)"):

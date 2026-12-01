@@ -77,6 +77,10 @@ _CLICK_DOWNLOAD_JS = r"""
     const ready = [...document.querySelectorAll('a.download-item[href]')].find(a =>
       /downloads\.traceparts\.com/i.test(a.href) && (!product || (a.dataset.uid || '').includes('[' + product + ']')));
     if (ready) { ready.click(); return {clicked: true, text: 'TraceParts file'}; }
+    // Free accounts get a few downloads a day from "limited catalogs". When none are left the
+    // "My activity" counter says "0 remaining" (ours, right after a request of ours, is not a sign of it).
+    const counter = [...document.querySelectorAll('.status-container')].find(e => visible(e) && /\b0 remaining\b/i.test(e.innerText || ''));
+    if (counter && !window.__fusionPartsRequested) return {clicked: false, limit: counter.innerText.replace(/\s+/g, ' ').trim().slice(0, 200)};
     // 2. Pick an unlocked STEP format in the list (custom dropdown since 2026). Formats the account
     //    cannot download are disabled with a lock ("CAD format available in the PRO plan").
     const items = [...document.querySelectorAll('#dropdown-cad-format .dropdown-item')].filter(i => i.dataset.value !== '-1');
@@ -107,6 +111,8 @@ _CLICK_DOWNLOAD_JS = r"""
       return {clicked: false, requested: true};
     }
   }
+  const limit = (document.body.innerText || '').match(/[^\n]*(download limit (has been |is )?reached|reached (your|the) (daily |download )*limit|exceeded (your|the) download)[^\n]*/i);
+  if (limit) return {clicked: false, limit: limit[0].trim().slice(0, 200)};
   const els = [...document.querySelectorAll('a,button,[role="button"],input[type="button"],input[type="submit"]')];
   const label = e => text(e).toLowerCase();
   // English labels only: ads on these pages ("Télécharger – extension pour Mac") must never match.
@@ -407,6 +413,11 @@ def drive_download(ws: Any, url: str, before: dict[Path, dict[str, float]], time
                     next_try = clock() + 1
                 elif result.get("requested"):
                     say(f"{site} is preparing the file…")
+                elif result.get("limit"):
+                    raise PermissionError(
+                        f"{site} says this account's download limit is used up: \u201c{result['limit']}\u201d. "
+                        "Free accounts get a few downloads a day; try again when it renews, or download the "
+                        "model elsewhere.")
                 elif result.get("locked"):
                     why = f" ({result['why']})" if result.get("why") else ""
                     raise PermissionError(
