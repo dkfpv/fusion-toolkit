@@ -38,7 +38,7 @@ kicad-fusion-sync push /path/board.kicad_pcb --ref J1 --no-outline
 kicad-fusion-sync push /path/board.kicad_pcb --ref J1 --resolve fusion
 kicad-fusion-sync push /path/board.kicad_pcb --no-components
 kicad-fusion-sync rollback /path/board.kicad_pcb --list
-kicad-fusion-sync rollback /path/board.kicad_pcb --snapshot SNAPSHOT_ID
+kicad-fusion-sync rollback /path/board.kicad_pcb --snapshot SNAPSHOT_ID   # or the snapshot's file name
 kicad-fusion-sync watch /path/board.kicad_pcb
 ```
 
@@ -67,10 +67,18 @@ The bridge only listens on `127.0.0.1:18766`. It does not upload designs or save
 - Outline closure validation catches open/branched/zero-length edges (ends within 0.01 mm count as joined); KiCad DRC is still required for self-intersections, clearances, connectivity, and manufacturing checks.
 - Full live Fusion verification is separate from the automated tests.
 
+Bugs that are not design limits are tracked in [KNOWN-ISSUES.md](KNOWN-ISSUES.md).
+
 ## Development
 
 ```sh
 python3 -m unittest discover -s tests -t .
 ```
 
-See the [technical specification](SPECIFICATION.md).
+See the [technical specification](SPECIFICATION.md) and [CONTRIBUTING](../../CONTRIBUTING.md).
+
+## More
+
+- [Project setups](WORKFLOWS.md): enclosure assemblies, git, moving a project, working with others, large boards.
+- [Troubleshooting](TROUBLESHOOTING.md): every message and what to do about it.
+- [Known issues](KNOWN-ISSUES.md): what does not work yet.

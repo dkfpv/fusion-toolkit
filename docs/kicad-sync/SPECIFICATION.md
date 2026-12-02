@@ -15,7 +15,8 @@ Only unique model-name and expected-position matches within 0.1 mm are used to b
 - Incoming: saved KiCad differs from its accepted state.
 - Outgoing: Fusion differs from its accepted state.
 - Conflict: both changed the same item to different values.
-- Unsupported: missing linked geometry or a non-planar Fusion move.
+- Unsupported: missing linked geometry (`missing_occurrence`), a non-planar Fusion move (`non_planar`), or no usable Fusion outline (`no_outline`). Only `missing_occurrence` items allow a geometry rebuild, since rebuilding is how a deleted component returns.
+- Without a body: a footprint with no linked occurrence in the baseline or in Fusion. Its KiCad moves are incoming with `no_3d_body`, and receiving them only advances the baseline.
 
 Identical convergent placement changes are not conflicts. A push never converts an incoming-only placement into an outgoing edit. Partial acceptance advances only the selected component baselines, plus the outline baseline when explicitly sent. A failed operation does not establish a new baseline. Full geometry rebuilds require all Fusion changes to be sent or undone.
 
@@ -37,10 +38,22 @@ Every Fusion API operation is performed on its main thread through a custom even
 
 The panel renders untrusted reference names with DOM `textContent`/text nodes and accepts only predefined actions. It shows incoming/outgoing changes, conflict policy, component selection/highlighting, last synchronization, geometry rebuild, and recovery. It never applies changes automatically.
 
+## Reading the board
+
+A board file is parsed once per saved version. The mechanical state (footprints, outline, thickness) is kept in memory under the file's SHA-256, for the two most recent versions, and every caller receives its own copy. The add-in's watcher thread reads a changed board before the UI thread asks for it; this is file reading only, no Fusion API. A send parses the board before and after the edit to verify preservation, and stores the verified result so the following check does not parse again.
+
+The footprint geometry fingerprint is the SHA-256 of the footprint's parsed tree with its own position set to the origin and the board-frame angles of pads, properties and texts turned back by the footprint rotation. It is persisted in baselines and must not change between versions.
+
+Outline closure is checked with a 0.01 mm tolerance: endpoints closer than that are one node, and edges shorter than that are ignored as slivers bridging a gap. Every node must join exactly two edges.
+
+## Relocation
+
+The baseline and snapshots are found by their location beside the PCB. A baseline whose recorded path has the same file name in another folder is accepted as moved, and the recorded path is rewritten at the next sync; a different file name is rejected. Snapshot files are looked up beside the manifest when their recorded absolute path no longer exists. The Fusion document records the PCB path in attributes on the root component and the PCB container; **Locate PCB…** rewrites both after checking the file name, the presence of a baseline, and that at least one linked component UUID exists in it.
+
 ## Deferred work
 
 A KiCad IPC companion, dependency-file watching, multi-board document selection, transfer of external references across geometry replacement, richer hole/slot editing, and automatic interference/DRC checks remain separate work. This version does not claim those capabilities.
 
-## Receiving outline changes (1.1.1)
+## Receiving outline changes
 
 Outline/thickness rows are selectable in the normal receive action. A background `--board-only` STEP export stages only the PCB solid. The adapter imports it under the existing PCB container, retains the previous substrate/sketch hidden, and preserves linked component identities and placements. It verifies the new sketch and substrate detection before accepting the baseline. Fusion position snapshots and assembly-context position handling prevent timeline recomputation from silently reverting component moves. A failed update restores previous geometry and placements; the KiCad source file is never written by a receive operation.

@@ -26,4 +26,7 @@ Rules:
 - After `push` or `rollback`, tell the user to reload the PCB in KiCad before editing, and to run DRC (copper is not rerouted).
 - Do not use `link` to make pending changes disappear: it accepts both sides as the new baseline.
 - Locked footprints, Z/tilt/side changes and ambiguous 3D models are reported as unsupported; don't work around them.
-- Sync data (baseline, snapshots, exports) lives next to the PCB in `.fusion-sync/`.
+- Incoming items marked `no_3d_body` (fiducials, test points) have nothing to move in Fusion; receiving them only records the new position.
+- A `missing_occurrence` item means a linked component was deleted in Fusion: ask the user whether to undo that or rebuild geometry; the footprint is never removed from the PCB.
+- Sync data (baseline, snapshots, exports) lives next to the PCB in `.fusion-sync/`. If the project folder moved, the user clicks **Locate PCB…** in the panel; there is no command for it.
+- For an error message, look it up in `docs/kicad-sync/TROUBLESHOOTING.md` of the fusion-toolkit repo before improvising.

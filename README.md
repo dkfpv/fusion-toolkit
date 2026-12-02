@@ -92,7 +92,9 @@ Every inserted part remembers where it came from (supplier, source link, MPN, da
 3. Tick what you want and click **Receive selected changes** (KiCad → Fusion) or **Send selected changes** (Fusion → KiCad). If both sides changed the same part you choose which one wins.
 4. After sending, reload the board in KiCad (File → Revert) and run DRC.
 
-New or deleted footprints and changed 3D models need **Geometry and recovery → Rebuild geometry from KiCad**. **Rollback PCB** restores the file from before the last send. Details and limits: [docs/kicad-sync/README.md](docs/kicad-sync/README.md).
+New or deleted footprints and changed 3D models need **Geometry and recovery → Rebuild geometry from KiCad**. **Rollback PCB** restores the file from before the last send. If you move the project folder, the panel offers **Locate PCB…**.
+
+Guides: [user guide and limits](docs/kicad-sync/README.md) · [project setups (enclosures, git, teams)](docs/kicad-sync/WORKFLOWS.md) · [troubleshooting](docs/kicad-sync/TROUBLESHOOTING.md) · [known issues](docs/kicad-sync/KNOWN-ISSUES.md). All documentation: [docs/](docs/README.md).
 
 ## Command line and AI assistants (optional)
 
@@ -134,7 +136,7 @@ python3 -m unittest discover -s tests -t .
 node tests/parts/panel.test.js
 ```
 
-Fusion-side code is tested against a small fake of the Fusion API; the real-Fusion checks are listed in [docs/testing.md](docs/testing.md).
+Fusion-side code is tested against a small fake of the Fusion API; the real-Fusion checks are listed in [docs/testing.md](docs/testing.md). Code layout and the rules the sync code keeps: [CONTRIBUTING.md](CONTRIBUTING.md). Changes per version: [CHANGELOG.md](CHANGELOG.md).
 
 ### Reloading add-ins after a change
 

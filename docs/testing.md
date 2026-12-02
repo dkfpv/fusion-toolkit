@@ -22,3 +22,10 @@ These need the real applications and are run by hand. See the latest results in 
 5. `fusion-parts add C2040 --insert` downloads the model and inserts it into the open design.
 6. Add a GrabCAD and a TraceParts part from the panel (after signing in once).
 7. **Save to cloud** creates the design in the cloud project, and **Insert** then uses the cloud reference.
+8. Move a linked project folder (with its `.fusion-sync`), open the Fusion document: the panel shows **pcb file not found**; **Locate PCB…** restores the link, and picking a different board is refused.
+9. Save a multi-megabyte board in KiCad: Fusion stays responsive until the panel opens with the changes.
+10. Move a footprint that has no 3D model in KiCad and **Receive** everything: it succeeds and the row disappears.
+11. Delete a linked component in Fusion, **Check for changes**, then **Rebuild geometry from KiCad**: the component comes back.
+12. With a document that already holds a board, **Import PCB…** is refused immediately; switching to an unrelated document resets the panel.
+
+Checks 8 to 12 cover changes that have so far only been verified by the automated tests.
