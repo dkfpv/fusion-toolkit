@@ -26,7 +26,7 @@ TOOLS = {
 }
 # Developer helper (opt-in): reload the add-ins from the command line after editing them.
 DEV = {"addin": "FusionToolkitDev", "cli": "fusion-dev"}
-RETIRED = ("FusionMechSync", "LegacyMechAux")  # earlier add-ins that used the same ports
+RETIRED = ("FusionMechSync",)  # an earlier add-in that used the same ports
 
 
 def fusion_addins_dir(home: Path) -> Path:

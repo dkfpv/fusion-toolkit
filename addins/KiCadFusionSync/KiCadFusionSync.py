@@ -42,24 +42,17 @@ _command_terminated = None
 
 
 # Fusion attribute group used to tag linked occurrences, sketches and containers.
-# Documents linked by earlier releases used "Legacy"; those are still read and cleaned up.
 ATTR_GROUP = "KiCadSync"
-LEGACY_ATTR_GROUPS = ("Legacy",)
 
 
 def _attr(entity, key):
-    for group in (ATTR_GROUP,) + LEGACY_ATTR_GROUPS:
-        found = entity.attributes.itemByName(group, key)
-        if found:
-            return found
-    return None
+    return entity.attributes.itemByName(ATTR_GROUP, key)
 
 
 def _del_attr(entity, key):
-    for group in (ATTR_GROUP,) + LEGACY_ATTR_GROUPS:
-        found = entity.attributes.itemByName(group, key)
-        if found:
-            found.deleteMe()
+    found = entity.attributes.itemByName(ATTR_GROUP, key)
+    if found:
+        found.deleteMe()
 
 
 _core_mtime = 0.0

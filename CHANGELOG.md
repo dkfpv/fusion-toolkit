@@ -18,9 +18,17 @@ Notable changes to the fusion-toolkit add-ins and command-line tools. Versions f
 
 Existing links keep working: the stored footprint fingerprints are unchanged.
 
+### Removed
+
+- Reading Fusion documents that were linked by the pre-2.0 internal tool, which tagged components under a different attribute group. Such a document shows as unlinked; import the board into a new Fusion document.
+
+### Project
+
+- MIT licence.
+
 ## 2.0.0
 
-First version as fusion-toolkit, extracted from an earlier project-specific toolkit.
+First version as fusion-toolkit.
 
 - **KiCad ↔ Fusion sync:** import a saved KiCad 10 board into Fusion, three-way change review, selective receive and send of placements and board outline, geometry rebuild, snapshots and rollback, saved-file monitoring, `kicad-fusion-sync` command.
 - **Parts Library:** download parts from LCSC/JLCPCB (EasyEDA), GrabCAD, TraceParts, links and local files into a library folder and insert them; `fusion-parts` command.

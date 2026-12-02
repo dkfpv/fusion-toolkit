@@ -50,7 +50,7 @@ Artifacts live beside the PCB under `.fusion-sync/`, namespaced by the PCB stem.
 
 Every push creates a checksum-verified snapshot before an atomic PCB replacement. Concurrent bridge operations use a per-board lock; the file checksum is checked immediately before replacement. Rollback saves a recovery snapshot of the current PCB first and does not pretend to update Fusion. Partial send/receive operations advance only the accepted items in the baseline, so other pending changes remain visible.
 
-The bridge only listens on `127.0.0.1:18766`. It does not upload designs or save cloud documents. Fusion attributes are stored in the `KiCadSync` group; documents linked by earlier versions (group `Legacy`) keep working.
+The bridge only listens on `127.0.0.1:18766`. It does not upload designs or save cloud documents. Fusion attributes are stored in the `KiCadSync` group.
 
 ## Current limits
 

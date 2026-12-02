@@ -127,6 +127,10 @@ tests/                      automated tests (python3 -m unittest discover -s tes
 
 Everything is Python standard library: no `pip install`. The bridges listen only on `127.0.0.1` and refuse requests from web pages.
 
+## Licence
+
+[MIT](LICENSE).
+
 ## Development
 
 No packages to install (see [Requirements](#requirements); Node.js only for the panel test):

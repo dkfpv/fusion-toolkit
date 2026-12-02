@@ -79,14 +79,15 @@ class AdapterTests(unittest.TestCase):
         self.a._core=lambda:core
         self.a._create_interface_sketch=Mock(return_value={'ok':True})
         self.payload=dict(board_name='Board',pcb_file='/tmp/Board.kicad_pcb',step_file='/tmp/Board.step',interface={})
-    def test_legacy_attribute_group_is_read_and_cleared(self):
+    def test_attributes_are_read_and_cleared_in_the_sync_group_only(self):
         entity=types.SimpleNamespace(attributes=Attributes())
-        entity.attributes.add('Legacy','kicad_uuid','legacy')
-        self.assertEqual(self.a._attr(entity,'kicad_uuid').value,'legacy')
+        entity.attributes.add('SomeOtherAddIn','kicad_uuid','foreign')
+        self.assertIsNone(self.a._attr(entity,'kicad_uuid'))
         entity.attributes.add(self.a.ATTR_GROUP,'kicad_uuid','new')
         self.assertEqual(self.a._attr(entity,'kicad_uuid').value,'new')
         self.a._del_attr(entity,'kicad_uuid')
         self.assertIsNone(self.a._attr(entity,'kicad_uuid'))
+        self.assertIsNotNone(entity.attributes.itemByName('SomeOtherAddIn','kicad_uuid'))
     def test_part_document_converts_to_hybrid_before_import(self):
         r=self.a._import_board(self.payload)
         self.assertTrue(r['ok']);self.assertEqual(self.design.designIntent,3)
@@ -215,9 +216,9 @@ class AdapterTests(unittest.TestCase):
     def _receive_setup(self):
         root=self.design.rootComponent
         container=Occurrence(root.occurrences,'Board_PCBA');root.occurrences.append(container)
-        container.attributes.add('Legacy','kicad_board_name','Board')
+        container.attributes.add('KiCadSync','kicad_board_name','Board')
         part=Occurrence(container.childOccurrences,'C2');container.childOccurrences.append(part)
-        part.component.bRepBodies=Items([object()]);part.attributes.add('Legacy','kicad_uuid','c2')
+        part.component.bRepBodies=Items([object()]);part.attributes.add('KiCadSync','kicad_uuid','c2')
         part.transform2.setCell(0,3,.5)
         self.a._extract_pcb_state=lambda payload:{'occurrences':[dict(kicad_uuid='c2',kx_mm=part.transform2.getCell(0,3)*10,ky_mm=0,yaw_deg=0)]}
         return part
@@ -243,13 +244,13 @@ class AdapterTests(unittest.TestCase):
         outer.assemblyContext=container;container.childOccurrences.append(outer)
         inner=Occurrence(outer.childOccurrences,name+'_body');inner.fullPathName=outer.fullPathName+'+'+name+'_body'
         inner.isGroundToParent=True;inner.assemblyContext=outer;outer.childOccurrences.append(inner)
-        inner.component.bRepBodies=Items([object()]);inner.attributes.add('Legacy','kicad_uuid',uuid)
+        inner.component.bRepBodies=Items([object()]);inner.attributes.add('KiCadSync','kicad_uuid',uuid)
         return outer,inner
     def test_receive_moves_the_parent_of_a_ground_to_parent_part(self):
         # Live Fusion: a pose set on the Ground-to-Parent body occurrence is dropped on capture/recompute.
         root=self.design.rootComponent
         container=Occurrence(root.occurrences,'Board_PCBA');container.fullPathName='Board_PCBA:1';root.occurrences.append(container)
-        container.attributes.add('Legacy','kicad_board_name','Board')
+        container.attributes.add('KiCadSync','kicad_board_name','Board')
         outer,inner=self._imported_footprint(container,'P3','p3')
         outer.transform2.setCell(0,3,.5);inner.transform2.setCell(0,3,.5)
         self.a._extract_pcb_state=lambda payload:{'occurrences':[dict(kicad_uuid='p3',kx_mm=outer.transform2.getCell(0,3)*10,ky_mm=0,yaw_deg=0)]}
@@ -263,7 +264,7 @@ class AdapterTests(unittest.TestCase):
     def test_receive_refuses_to_move_a_parent_shared_with_other_parts(self):
         root=self.design.rootComponent
         container=Occurrence(root.occurrences,'Board_PCBA');container.fullPathName='Board_PCBA:1';root.occurrences.append(container)
-        container.attributes.add('Legacy','kicad_board_name','Board')
+        container.attributes.add('KiCadSync','kicad_board_name','Board')
         outer,inner=self._imported_footprint(container,'P3','p3')
         _,other=self._imported_footprint(container,'P1','p1')
         outer.isGroundToParent=True  # climbing further would reach the board container
