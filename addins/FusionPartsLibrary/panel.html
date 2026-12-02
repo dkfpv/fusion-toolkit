@@ -2,53 +2,86 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Parts Library</title>
 <style>
+/* Colours follow Fusion's theme: the add-in sets data-theme on <html> (light, dark or darkblue). Keep this block
+   the same in addins/FusionPartsLibrary/panel.html and addins/KiCadFusionSync/sync-panel.html. */
+:root{color-scheme:light;--bg:#f5f7f9;--fg:#22313d;--muted:#5b6d79;--faint:#9aabb7;--card:#fff;--border:#d9e1e7;--line:#e3e9ed;
+--control:#fff;--control-border:#b9c6d0;--hover:#e5eef5;--accent:#12659b;--accent-hover:#0f5683;--on-accent:#fff;
+--link:#12659b;--link-hover:#0f5683;--focus:#9cc3de;--info-bg:#eef5fb;--info-border:#c9dcea;--ok-bg:#eef8f1;--ok-border:#bfe0c9;
+--ok-fg:#1d5b31;--err-bg:#fbefee;--err-border:#ecc4c0;--err-fg:#a62b24;--setup-bg:#f3f8fc;--thumb-bg:#fff;--button:#fff}
+:root[data-theme=dark],:root[data-theme=darkblue]{color-scheme:dark;--fg:#e9edf1;--muted:#a9b4c0;--faint:#808b98;
+--accent:#0696d7;--accent-hover:#20a4e0;--on-accent:#fff;--link:#4fb6ea;--link-hover:#7cc9f0;--focus:#0696d7;--info-bg:#243d52;
+--info-border:#2f5d7f;--ok-bg:#1f3b2e;--ok-border:#2e6146;--ok-fg:#95d8ad;--err-bg:#46292a;--err-border:#7d3d38;
+--err-fg:#f5a8a0;--setup-bg:#243d52}
+/* Sampled from Fusion's Dark Blue theme: the page matches the panel frame, cards and inputs are darker like
+   Fusion's Browser and dialog fields. Dark Gray uses the same layout in neutral greys. */
+:root[data-theme=darkblue]{--bg:#394455;--card:#2d3441;--border:#2d3441;--line:#3f4a5b;--control:#252c37;--control-border:#4b576a;
+--button:#394455;--hover:#46536a;--thumb-bg:#394455}
+:root[data-theme=dark]{--bg:#3c3d3f;--card:#2e2f31;--border:#2e2f31;--line:#444649;--control:#262729;--control-border:#55585c;
+--button:#3c3d3f;--hover:#4a4c50;--thumb-bg:#3c3d3f}
 /* Same look as the KiCad ↔ Fusion panel (addins/KiCadFusionSync/sync-panel.html). */
 [hidden]{display:none!important}  /* .actions etc. set display, which would otherwise beat the hidden attribute */
-body{font:14px system-ui,sans-serif;color:#22313d;background:#f5f7f9;margin:20px}
-h1{font-size:20px;margin:0 0 4px}.lead{color:#5b6d79;font-size:12px;margin:0 0 4px}
-button,select,input{font:inherit;color:#22313d;border:1px solid #b9c6d0;border-radius:6px;background:white}
-button{padding:8px 11px;cursor:pointer}button:hover:not(:disabled){background:#e5eef5}
-button.primary{background:#12659b;border-color:#12659b;color:white}button.primary:hover:not(:disabled){background:#0f5683}
+body{font:14px system-ui,sans-serif;color:var(--fg);background:var(--bg);margin:20px}
+h1{font-size:20px;margin:0 0 4px}.lead{color:var(--muted);font-size:12px;margin:0 0 4px}
+button,select,input{font:inherit;color:var(--fg);border:1px solid var(--control-border);border-radius:6px;background:var(--control)}
+button{padding:8px 11px;cursor:pointer}button:hover:not(:disabled){background:var(--hover)}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}button.primary:hover:not(:disabled){background:var(--accent-hover)}
 button:disabled{opacity:.5;cursor:default}button.small{padding:4px 9px;font-size:12px}
 input[type=text],input[type=search],input:not([type]),select{width:100%;box-sizing:border-box;padding:8px 10px}
-input:focus,select:focus,button:focus-visible{outline:2px solid #9cc3de;outline-offset:1px}
-input[type=checkbox]{accent-color:#12659b;margin:0}
-.card{background:white;border:1px solid #d9e1e7;border-radius:8px;padding:14px;margin:12px 0}
+input:focus,select:focus,button:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+input[type=checkbox]{accent-color:var(--accent);margin:0}
+.card{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:14px;margin:12px 0}
 .card>strong:first-child{display:block;margin-bottom:10px}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.actions .primary{flex:1}
-.field{margin-top:10px}.field label{display:block;font-size:12px;color:#5b6d79;margin-bottom:4px}
+.field{margin-top:10px}.field label{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
 .pair{display:flex;gap:8px}.pair>.field{flex:1;min-width:0}
 .checks{display:flex;gap:14px;flex-wrap:wrap;margin-top:12px;font-size:13px}.checks label{display:flex;gap:6px;align-items:center}
-.muted{color:#5b6d79;font-size:12px}.hint{min-height:16px;margin-top:6px}.hint b{color:#22313d;font-weight:600}
-#status{display:none;margin-top:12px;padding:9px 11px;border-radius:6px;font-size:13px;border:1px solid #c9dcea;background:#eef5fb;white-space:pre-wrap}
+.muted{color:var(--muted);font-size:12px}.hint{min-height:16px;margin-top:6px}.hint b{color:var(--fg);font-weight:600}
+#status{display:none;margin-top:12px;padding:9px 11px;border-radius:6px;font-size:13px;border:1px solid var(--info-border);background:var(--info-bg);white-space:pre-wrap}
 #status.running,#status.done,#status.failed,#status.info{display:block}
-#status.running::before{content:"";display:inline-block;width:9px;height:9px;margin-right:8px;border-radius:50%;border:2px solid #12659b;border-right-color:transparent;animation:spin .8s linear infinite;vertical-align:-1px}
-#status.done{background:#eef8f1;border-color:#bfe0c9;color:#1d5b31}#status.failed{background:#fbefee;border-color:#ecc4c0;color:#a62b24}
+#status.running::before{content:"";display:inline-block;width:9px;height:9px;margin-right:8px;border-radius:50%;border:2px solid var(--accent);border-right-color:transparent;animation:spin .8s linear infinite;vertical-align:-1px}
+#status.done{background:var(--ok-bg);border-color:var(--ok-border);color:var(--ok-fg)}#status.failed{background:var(--err-bg);border-color:var(--err-border);color:var(--err-fg)}
 @keyframes spin{to{transform:rotate(360deg)}}
 .head{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
 #search{margin:2px 0 4px}
 #list{max-height:55vh;overflow:auto}
-.part{border-top:1px solid #e3e9ed;padding:10px 0;display:grid;grid-template-columns:minmax(0,1fr) 64px;column-gap:10px}.part:first-child{border-top:0}
+.part{border-top:1px solid var(--line);padding:10px 0;display:grid;grid-template-columns:minmax(0,1fr) 64px;column-gap:10px}.part:first-child{border-top:0}
 .part>.pname,.part>.pmeta,.part>.pactions{grid-column:1}
-.part>.pthumb{grid-column:2;grid-row:1/span 3;align-self:start;width:64px;height:64px;box-sizing:border-box;border:1px solid #e3e9ed;border-radius:6px;background:#fff;object-fit:contain}
-.pthumb.empty{display:flex;align-items:center;justify-content:center;color:#9aabb7;font-size:11px;background:#f5f7f9}
-.pname{font-weight:600;overflow-wrap:anywhere}.pmeta{color:#5b6d79;font-size:12px;overflow-wrap:anywhere;margin-top:2px}
+.part>.pthumb{grid-column:2;grid-row:1/span 3;align-self:start;width:64px;height:64px;box-sizing:border-box;border:1px solid var(--line);border-radius:6px;background:var(--thumb-bg);object-fit:contain}
+.pthumb.empty{display:flex;align-items:center;justify-content:center;color:var(--faint);font-size:11px;background:var(--bg)}
+.pname{font-weight:600;overflow-wrap:anywhere}.pmeta{color:var(--muted);font-size:12px;overflow-wrap:anywhere;margin-top:2px}
 .pactions{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
-.tag{font-size:11px;font-weight:500;border:1px solid #bfe0c9;background:#eef8f1;color:#1d5b31;border-radius:10px;padding:0 7px;margin-left:6px}
-.remove.armed{border-color:#a62b24;color:#a62b24}
-.empty{color:#5b6d79;padding:8px 0}
+.tag{font-size:11px;font-weight:500;border:1px solid var(--ok-border);background:var(--ok-bg);color:var(--ok-fg);border-radius:10px;padding:0 7px;margin-left:6px}
+.remove.armed{border-color:var(--err-fg);color:var(--err-fg)}
+.empty{color:var(--muted);padding:8px 0}
 details.card summary{cursor:pointer;font-weight:600}details.card[open] summary{margin-bottom:4px}
 #portals{display:flex;gap:6px;flex-wrap:wrap}
 #libpath{flex:1;align-self:center}
-.pathlink{color:#12659b;text-decoration:underline;font-size:13.5px;cursor:pointer;overflow-wrap:anywhere}
-.pathlink:hover{color:#0f5683}.pathlink:focus-visible{outline:2px solid #9cc3de;outline-offset:1px}
+.pathlink{color:var(--link);text-decoration:underline;font-size:13.5px;cursor:pointer;overflow-wrap:anywhere}
+.pathlink:hover{color:var(--link-hover)}.pathlink:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 .headbtns{display:flex;gap:6px;flex:none}
 #libcard{padding:10px 14px}#libcard .head{align-items:center}#libname{font-weight:600}#libmeta{overflow-wrap:anywhere;margin-top:2px}
-#setup{border-color:#9cc3de;background:#f3f8fc}#setup p{margin:4px 0 0}
-.tag.shared{border-color:#c9dcea;background:#eef5fb;color:#12659b}
-.tag.src{border-color:#d9e1e7;background:#f5f7f9;color:#5b6d79}
+#setup{border-color:var(--focus);background:var(--setup-bg)}#setup p{margin:4px 0 0}
+.tag.shared{border-color:var(--info-border);background:var(--info-bg);color:var(--link)}
+.tag.src{border-color:var(--border);background:var(--bg);color:var(--muted)}
 .filters{display:flex;gap:8px;margin:2px 0 4px}.filters #search{flex:1;margin:0;min-width:0}.filters select{width:auto;max-width:45%}
-</style></head><body>
+button{background:var(--button)}
+</style>
+<script>
+/* Follow Fusion's light/dark theme. The add-in passes it in the page URL (so the first paint is right), with each
+   state update, and when asked: the panel asks again when it gets focus or the pointer enters it, since Fusion
+   has no "theme changed" event. A browser preview follows the system setting. */
+function applyTheme(t){const ok=['light','dark','darkblue'].includes(t);if(ok)document.documentElement.dataset.theme=t;return ok}
+applyTheme(new URLSearchParams(location.search).get('theme'))||applyTheme(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');
+let themeAsked=0;
+function checkTheme(){
+  if(typeof window.adsk?.fusionSendData!=='function'||Date.now()-themeAsked<1000)return;
+  themeAsked=Date.now();
+  try{Promise.resolve(window.adsk.fusionSendData('theme','{}')).then(t=>applyTheme(String(t||'').replace(/"/g,''))).catch(()=>{})}catch(e){}
+}
+window.addEventListener('focus',checkTheme);document.addEventListener('mouseenter',checkTheme);
+document.addEventListener('visibilitychange',checkTheme);
+</script>
+</head><body>
 <h1>Parts Library</h1>
 <p class="lead">Download a part once, insert it into any design.</p>
 
@@ -180,6 +213,7 @@ function renderList(){
   }
 }
 function render(s){
+  if(s&&s.theme)applyTheme(s.theme);
   state=Object.assign({parts:[],categories:[],settings:{},portals:[]},s);$('libpath').textContent=state.shared_library||state.library||'';
   renderLibrary();
   const cats=$('categories');cats.replaceChildren();for(const c of state.categories){const o=el('option');o.value=c;cats.append(o)}

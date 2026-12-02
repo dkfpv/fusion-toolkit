@@ -1,28 +1,36 @@
 // Runs the Parts Library panel script against a tiny fake DOM: node tests/parts/panel.test.js
 const fs = require('fs'), vm = require('vm'), assert = require('assert'), path = require('path');
 const html = fs.readFileSync(path.join(__dirname, '../../addins/FusionPartsLibrary/panel.html'), 'utf8');
-const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n');
 
-function setup(withHost = true, injectAfterTicks = null) {
+function setup(withHost = true, injectAfterTicks = null, search = '?theme=darkblue', systemDark = false) {
   const nodes = {}, sent = [];
   const node = (tag = 'div') => ({tag, textContent: '', value: '', checked: false, disabled: false, className: '',
     style: {}, dataset: {}, children: [], append(...c) { this.children.push(...c) }, replaceChildren(...c) { this.children = c }});
-  const document = {getElementById: id => nodes[id] ??= node(), createElement: node, activeElement: null};
+  const listeners = {};
+  const on = (type, fn) => { (listeners[type] ??= []).push(fn); };
+  const document = {getElementById: id => nodes[id] ??= node(), createElement: node, activeElement: null,
+    documentElement: node('html'), addEventListener: on};
   nodes.insert = Object.assign(node('input'), {checked: true});
   nodes.hint = Object.assign(node(), {textContent: html.match(/<div id="hint"[^>]*>([^<]*)/)[1] + 'latest'});
+  const fusionTheme = {value: 'dark'};
   const adsk = {fusionSendData(action, data) {
     sent.push({action, data: JSON.parse(data)});
+    if (action === 'theme') return Promise.resolve(fusionTheme.value);
     return Promise.resolve(JSON.stringify(action === 'state' ? {ok: true, parts: []} : {ok: true, queued: true}));
   }};
-  const window = withHost ? {adsk} : {};
+  const window = Object.assign(withHost ? {adsk} : {}, {addEventListener: on});
   // Fake timers: run an interval's ticks immediately; Fusion may inject window.adsk after a few ticks.
   let ticks = 0, cleared = false;
   const setInterval = fn => { cleared = false; while (!cleared && ticks < 100) { ticks++; if (ticks === injectAfterTicks) window.adsk = adsk; fn(); } return 1; };
   const clearInterval = () => { cleared = true; };
-  const ctx = {document, window, JSON, Promise, Array, Object, URL, console, setInterval, clearInterval};
+  const ctx = {document, window, JSON, Promise, Array, Object, URL, URLSearchParams, String, Date, console, setInterval,
+    clearInterval, location: {search}, matchMedia: () => ({matches: systemDark})};
   vm.createContext(ctx); vm.runInContext(script, ctx);
   const render = s => window.fusionJavaScriptHandler.handle('state', JSON.stringify(s));
-  return {$: id => document.getElementById(id), sent, render, ticks: () => ticks};
+  const fire = type => (listeners[type] || []).forEach(fn => fn());
+  return {$: id => document.getElementById(id), sent, render, ticks: () => ticks, fire, fusionTheme,
+    theme: () => document.documentElement.dataset.theme};
 }
 
 (async () => {
@@ -167,5 +175,22 @@ function setup(withHost = true, injectAfterTicks = null) {
   const preview = setup(false);
   assert.equal(preview.$('preview').hidden, false);
   assert.equal(preview.sent.length, 0);
-  console.log('Parts panel: rendering, escaping, search, actions, two-click remove, job state, source hints, source tags, category filter, project libraries, thumbnails, BOM export, late Fusion bridge, browser preview OK');
+  assert.equal(preview.theme(), 'darkblue', 'outside Fusion the URL theme still applies');
+  assert.equal(setup(false, null, '', true).theme(), 'dark', 'a browser preview follows the system setting');
+  assert.equal(setup(false, null, '', false).theme(), 'light');
+  assert.equal(setup(false, null, '?theme=bogus').theme(), 'light', 'unknown themes are ignored');
+
+  // Fusion's theme: from the page URL first, then with each state, then whenever the panel is focused.
+  const themed = setup();
+  assert.equal(themed.theme(), 'darkblue');
+  themed.render({theme: 'light', parts: [], categories: [], settings: {}, portals: []});
+  assert.equal(themed.theme(), 'light');
+  themed.fusionTheme.value = 'dark';
+  themed.fire('focus');
+  await new Promise(r => setImmediate(r));
+  assert.equal(themed.theme(), 'dark', 'the panel asks Fusion again when focused');
+  assert.equal(themed.sent.filter(m => m.action === 'theme').length, 1);
+  themed.fire('mouseenter');
+  assert.equal(themed.sent.filter(m => m.action === 'theme').length, 1, 'asks at most once a second');
+  console.log('Parts panel: rendering, escaping, search, actions, two-click remove, job state, source hints, source tags, category filter, project libraries, thumbnails, BOM export, late Fusion bridge, browser preview, theme OK');
 })().catch(e => { console.error(e); process.exit(1); });

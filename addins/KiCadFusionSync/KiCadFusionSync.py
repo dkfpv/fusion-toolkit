@@ -942,18 +942,28 @@ def _apply_placements(payload):
         raise
 
 
+def _ui_theme():
+    """Fusion's colour theme for the panel: "light", "dark" or "darkblue" (the panel CSS has a set for each)."""
+    try:
+        theme = _app.preferences.generalPreferences.activeUserInterfaceTheme
+        themes = adsk.core.UserInterfaceThemes
+        return {themes.DarkBlueUserInterfaceTheme: "darkblue", themes.DarkGrayUserInterfaceTheme: "dark"}.get(theme, "light")
+    except Exception:
+        return "light"
+
+
 def _publish(data, visible=False):
     global _palette_data
     _palette_data = data
     palette = _ui.palettes.itemById(PALETTE_ID)
     if not palette and visible:
-        url = (Path(__file__).resolve().parent/'sync-panel.html').as_uri()
+        url = (Path(__file__).resolve().parent/'sync-panel.html').as_uri() + '?theme=' + _ui_theme()
         palette = _ui.palettes.add(PALETTE_ID,'KiCad ↔ Fusion',url,True,True,True,480,620)
         palette.dockingState = adsk.core.PaletteDockingStates.PaletteDockStateRight
         handler = _PaletteHandler(); palette.incomingFromHTML.add(handler); _ui_handlers.append(handler)
     if palette:
         if visible: palette.isVisible = True
-        palette.sendInfoToHTML('state',json.dumps(data))
+        palette.sendInfoToHTML('state',json.dumps(dict(data,theme=_ui_theme())))
 
 
 def _refresh(visible=False, desired_layers=None):
@@ -1132,6 +1142,9 @@ def _run_action(action, data=None):
 
 class _PaletteHandler(adsk.core.HTMLEventHandler):
     def notify(self,args):
+        if args.action == 'theme':
+            args.returnData = _ui_theme()
+            return
         try:
             _run_action(args.action,json.loads(args.data or '{}'))
             args.returnData='OK'

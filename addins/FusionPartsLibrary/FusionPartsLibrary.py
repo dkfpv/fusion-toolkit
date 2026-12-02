@@ -54,6 +54,16 @@ def run_on_main(fn, timeout=600):
     return value
 
 
+def _ui_theme():
+    """Fusion's colour theme for the panel: "light", "dark" or "darkblue" (the panel CSS has a set for each)."""
+    try:
+        theme = _app.preferences.generalPreferences.activeUserInterfaceTheme
+        themes = adsk.core.UserInterfaceThemes
+        return {themes.DarkBlueUserInterfaceTheme: "darkblue", themes.DarkGrayUserInterfaceTheme: "dark"}.get(theme, "light")
+    except Exception:
+        return "light"
+
+
 class _Host:
     def run_on_main(self, fn):
         return run_on_main(fn)
@@ -62,7 +72,7 @@ class _Host:
         def send():
             palette = _ui.palettes.itemById(PALETTE_ID)
             if palette:
-                palette.sendInfoToHTML("state", json.dumps(state))
+                palette.sendInfoToHTML("state", json.dumps(dict(state, theme=_ui_theme())))
         if threading.current_thread() is _main_thread:
             send()
         else:
@@ -160,7 +170,7 @@ def _show_palette():
     palette = _ui.palettes.itemById(PALETTE_ID)
     if not palette:
         palette = _ui.palettes.add(PALETTE_ID, "Parts Library",
-                                   Path(__file__).with_name("panel.html").as_uri(),
+                                   Path(__file__).with_name("panel.html").as_uri() + "?theme=" + _ui_theme(),
                                    True, True, True, 480, 720)
         handler = _PaletteHandler()
         palette.incomingFromHTML.add(handler)
@@ -175,9 +185,14 @@ class _PaletteHandler(adsk.core.HTMLEventHandler):
     def notify(self, args):
         if args.action == "response":
             return
+        if args.action == "theme":
+            args.returnData = _ui_theme()
+            return
         try:
             data = json.loads(args.data or "{}")
             result = _service.handle(args.action, data if isinstance(data, dict) else {})
+            if args.action == "state" and isinstance(result, dict):
+                result = dict(result, theme=_ui_theme())
         except Exception as exc:
             result = {"ok": False, "error": str(exc)}
         args.returnData = json.dumps(result, default=str)
