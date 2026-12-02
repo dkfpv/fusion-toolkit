@@ -238,6 +238,83 @@ class SyncTests(unittest.TestCase):
     def test_outline_is_receivable_in_normal_dry_run(self):
         self.change_outline();result=core.update_from_kicad(self.pcb,dry_run=True)
         self.assertTrue(result['requires_outline_update']);self.assertFalse(result['requires_geometry_rebuild'])
+    # --- reading large boards -------------------------------------------------------------
+    def test_fingerprint_matches_text_normalisation(self):
+        # The fingerprint is stored in existing baselines, so the fast AST version must equal the
+        # original definition: hash of the footprint re-parsed after moving it to the origin.
+        import hashlib
+        extra=footprint('44444444-4444-4444-8444-444444444444','U1',5,-135).replace('"F.Cu") (uuid','"B.Cu") (uuid').replace(
+            '(pad "2"','(fp_text user "x" (at 1 1) (layer "F.SilkS"))\n(fp_line (start 0 0) (end 1 1) (layer "F.SilkS"))\n(pad "2"')
+        text=board(rot=90).replace('(segment',extra+'\n(segment',1)
+        fps=model.parse_footprints(text);self.assertEqual(len(fps),3)
+        for f in fps:
+            block='(kicad_pcb '+text[f['span'][0]:f['span'][1]]+')'
+            moved,_=model.patch_footprint(block,f['uuid'],f['ref'],0,0,0,-f['rotation_deg'] if f['rotation_deg'] else 360)
+            self.assertEqual(f['geometry_sha256'],hashlib.sha256(json.dumps(canonical(parse(moved)),sort_keys=True).encode()).hexdigest())
+    def test_board_is_parsed_once_per_saved_version(self):
+        core._state_cache.clear()
+        with patch.object(core,'parse',wraps=core.parse) as parser:
+            first=self.diff();core.update_from_kicad(self.pcb,dry_run=True);self.diff()
+            self.assertEqual(parser.call_count,1)
+            first['incoming'].append('caller owns its copy');core._board_state(self.pcb)['footprints'].clear()
+            self.assertEqual(len(core._board_state(self.pcb)['footprints']),2)
+            self.pcb.write_text(board(x1=12))
+            self.assertEqual(self.diff()['incoming'][0]['new']['x_mm'],12);self.assertEqual(parser.call_count,2)
+    def test_send_of_many_parts_does_not_reparse_per_part(self):
+        self.move_fusion(0,12);self.move_fusion(1,35);core._state_cache.clear()
+        with patch.object(core,'parse',wraps=core.parse) as a, patch.object(model,'parse',wraps=model.parse) as b:
+            self.assertEqual(core.push_fusion_to_kicad(self.pcb)['components_updated_count'],2)
+            self.assertLessEqual(a.call_count+b.call_count,3)  # board as read, board before and after the edit
+        self.assertEqual([f['x_mm'] for f in model.parse_footprints(self.pcb.read_text())],[12,35])
+        self.assertEqual(self.diff()['status'],'up_to_date')
+    def test_parser_accepts_tight_and_commented_input_and_rejects_garbage(self):
+        self.assertEqual(canonical(parse('(a(b "x\\"y")c ; note\n (d))\n')),['a',['b','x"y'],'c',['d']])
+        for bad in ('(a) b','(a))','(a "unterminated)','"x"'):
+            with self.assertRaises(ValueError):parse(bad)
+    # --- situations that used to dead-end ---------------------------------------------------
+    def test_moved_footprint_without_3d_body_is_accepted_on_receive(self):
+        self.fusion.state['occurrences']=[o for o in self.fusion.state['occurrences'] if o['kicad_uuid']!=UID2]
+        core.link_fusion_pcb(self.pcb);self.pcb.write_text(board(x1=12,x2=33))
+        self.assertTrue([i for i in self.diff()['incoming'] if i['ref']=='J2'][0]['no_3d_body'])
+        res=core.update_from_kicad(self.pcb)
+        self.assertTrue(res['ok'],res);self.assertEqual(res['accepted_without_3d_body'],['J2'])
+        self.assertEqual([c['ref'] for a,p in self.fusion.calls if a=='apply_placements' for c in p['changes']],['J1'])
+        self.assertEqual(self.diff()['status'],'up_to_date')
+    def test_deleted_fusion_component_can_be_rebuilt(self):
+        self.fusion.state['occurrences'].pop(1)
+        diff=self.diff();self.assertEqual(diff['unsupported'][0]['kind'],'missing_occurrence')
+        self.assertFalse(core._rebuild_blocked(diff))
+        with patch.object(core,'export_kicad_pcb',return_value=dict(step_file='board.step')):
+            res=core.update_from_kicad(self.pcb,replace_geometry=True)
+        self.assertTrue(res['rebuilt'],res);self.assertIn('replace_board_geometry',[a for a,_ in self.fusion.calls])
+    def test_rebuild_still_blocked_by_lifted_component(self):
+        self.fusion.state['occurrences'][0]['z_mm']=5
+        self.assertTrue(core._rebuild_blocked(self.diff()))
+        self.assertFalse(core.update_from_kicad(self.pcb,replace_geometry=True)['ok'])
+    def test_moved_project_folder_keeps_link_and_snapshots(self):
+        original=self.pcb.read_bytes();self.move_fusion();core.push_fusion_to_kicad(self.pcb)
+        moved=Path(self.tmp.name)/'elsewhere';moved.mkdir()
+        for name in ('Test.kicad_pcb','.fusion-sync'):(Path(self.tmp.name)/name).rename(moved/name)
+        pcb=moved/'Test.kicad_pcb';self.fusion.state['kicad_pcb_path']=str(pcb)
+        self.assertEqual(core.diff_fusion_to_kicad(pcb)['status'],'up_to_date')
+        self.assertTrue(core.rollback_kicad_pcb(pcb)['ok']);self.assertEqual(pcb.read_bytes(),original)
+        self.fusion.state['occurrences'][1]['kx_mm']=35;self.assertTrue(core.push_fusion_to_kicad(pcb)['pushed'])
+        self.assertEqual(json.loads(core._link_path(pcb).read_text())['pcb_file'],str(pcb.resolve()))
+    def test_baseline_of_another_board_is_still_rejected(self):
+        link=core._link_path(self.pcb);data=json.loads(link.read_text());data['pcb_file']='/somewhere/Other.kicad_pcb'
+        link.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError,'another PCB'):self.diff()
+    def test_outline_with_micron_gap_is_closed(self):
+        square=[[0,0],[10,0],[10,10],[0,10]]
+        def loop(gap=0,sliver=False):
+            out=[dict(type='gr_line',start_mm=a,end_mm=b) for a,b in zip(square,square[1:]+square[:1])]
+            out[0]=dict(out[0],end_mm=[10-gap,0.0028 if gap else 0])
+            if sliver:out.append(dict(type='gr_line',start_mm=out[0]['end_mm'],end_mm=[10,0]))
+            return out
+        model.validate_outline(loop());model.validate_outline(loop(.002));model.validate_outline(loop(.002,sliver=True))
+        with self.assertRaisesRegex(ValueError,'not closed: 2 .* near X 9.5, Y 0.003'):model.validate_outline(loop(.5))
+        with self.assertRaisesRegex(ValueError,'not closed'):
+            model.validate_outline(loop()+[dict(type='gr_line',start_mm=[0,0],end_mm=[5,5])])
     def test_invalid_sexpr_rejected(self):
         with self.assertRaises(ValueError): parse('(kicad_pcb (bad "unterminated)')
     def test_dry_run_never_writes(self):

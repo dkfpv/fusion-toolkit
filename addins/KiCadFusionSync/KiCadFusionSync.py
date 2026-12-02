@@ -32,6 +32,7 @@ _poll_pending = threading.Event()
 _palette_data = {"ok": True, "status": "unlinked", "message": "Import a PCB or explicitly link an existing assembly."}
 _last_notification = {}
 _last_watch_signature = None
+_watch_path = None  # board the watcher thread pre-reads, so the UI thread finds it already parsed
 _busy = False
 # Fusion has no "theme changed" event: re-check after every command (closing Preferences is one) and, while the
 # panel is open, on the 2-second watch loop (Fusion can follow the Mac's light/dark setting by itself).
@@ -1017,16 +1018,50 @@ def _publish(data, visible=False):
         palette.sendInfoToHTML('state',json.dumps(dict(data,theme=_theme_sent)))
 
 
+def _missing_state(path):
+    return dict(ok=True,status='pcb_file_not_found',pcb_file=path,
+                message='The linked PCB is no longer at this location. If the project folder was moved, '
+                        'use Locate PCB… to point to it (keep its .fusion-sync folder beside it).')
+
+
+def _relocate():
+    """Point the active document at its PCB after the project folder moved."""
+    info = _get_active_pcb_info(); old = info.get('pcb_file')
+    if not old: raise ValueError('Import or link a PCB first')
+    dlg = _ui.createFileDialog(); dlg.title='Locate '+Path(old).name; dlg.filter='KiCad PCB Files (*.kicad_pcb)'
+    if dlg.showOpen() != adsk.core.DialogResults.DialogOK: return None
+    new = Path(dlg.filename).resolve()
+    if new.name != Path(old).name:
+        raise ValueError('This document is linked to '+Path(old).name+'. Choose that file in its new folder.')
+    try: baseline = _core()._read_link(new)
+    except ValueError:
+        raise ValueError('No sync data for this board there. Move the .fusion-sync folder from the old location next to the PCB, then try again.')
+    design = adsk.fusion.Design.cast(_app.activeProduct); root = design.rootComponent
+    container = _find_pcb_container_occurrence(root, new.stem)
+    tagged = set()
+    for occ in _leaves(container.childOccurrences if container else root.occurrences):
+        a = _attr(occ, 'kicad_uuid')
+        if a: tagged.add(a.value)
+    if tagged and not tagged & set(baseline['kicad']['footprints']):
+        raise ValueError('That file is a different board: none of the linked components exist in it.')
+    for target in (root, container):
+        if target: target.attributes.add(ATTR_GROUP, 'kicad_pcb_path', str(new))
+    return str(new)
+
+
 def _refresh(visible=False, desired_layers=None):
     global _last_watch_signature
     info = _get_active_pcb_info()
     path = info.get('pcb_file')
     if not path:
         data = dict(ok=True,status='unlinked',message='Import a PCB to start synchronization.')
+    elif not Path(path).is_file():
+        data = _missing_state(path)
     else:
         data = _core_call('diff_fusion_to_kicad',path,desired_layers=desired_layers)
         data['last_sync'] = _core()._read_link(Path(path))['linked_at']
         _last_watch_signature = (path,_core().sha256_file(Path(path)))
+    if data.get('status') in ('unlinked','pcb_file_not_found'): _last_watch_signature = None
     _publish(data,visible)
     return data
 
@@ -1035,8 +1070,14 @@ def _poll_changes():
     global _last_watch_signature
     if _busy or _ui.activeCommand != 'SelectCommand': return
     try:
+        global _watch_path
         path = _get_active_pcb_info().get('pcb_file')
-        if not path: return
+        _watch_path = path if path and Path(path).is_file() else None
+        if not _watch_path:
+            # Switched to a document without a board, or the board's folder moved: don't keep showing the last one.
+            wanted = 'pcb_file_not_found' if path else 'unlinked'
+            if _palette_data.get('status') not in (wanted,'exporting'): _refresh(False)
+            return
         signature = (path,_core().sha256_file(Path(path)))
         if signature != _last_watch_signature:
             # A second stable observation avoids processing a partially written save.
@@ -1062,6 +1103,10 @@ def _enqueue(req):
 
 def _watch_loop():
     while not _stop_event.wait(2):
+        try:
+            # Reading a large board takes seconds; do it here so the check on Fusion's UI thread is instant.
+            if _watch_path and not _busy: _core()._board_parsed(Path(_watch_path))
+        except Exception: pass
         if not _poll_pending.is_set():
             _poll_pending.set()
             _enqueue(dict(command='poll'))
@@ -1110,7 +1155,7 @@ def _finish_export(payload):
         return _refresh(True)
     if payload['mode'] == 'rebuild':
         diff = _core_call('diff_fusion_to_kicad',payload['pcb_file'])
-        if diff['moved_components'] or diff['outline_changed'] or diff['unsupported'] or diff['conflicts']:
+        if _core()._rebuild_blocked(diff) or diff['conflicts']:
             raise ValueError('Fusion changed during export; send or undo those changes before rebuilding')
     result = _import_board(payload,replace=payload['mode']=='rebuild')
     if not result.get('ok'): return result
@@ -1129,13 +1174,21 @@ def _run_action(action, data=None):
         if _palette_data.get('status') == 'unlinked' and _get_active_pcb_info().get('pcb_file'):
             return _refresh(False)
         return _publish(_palette_data)
+    if action == 'relocate':
+        return _refresh(True) if _relocate() else None
     if action == 'import':
+        linked = _get_active_pcb_info().get('pcb_file')
+        if linked:
+            raise ValueError('This document already holds '+Path(linked).name+'. Use Receive or Rebuild geometry to update it, '
+                             'or switch to another Fusion document to import a different board.')
         dlg = _ui.createFileDialog(); dlg.title='Select saved KiCad PCB'; dlg.filter='KiCad PCB Files (*.kicad_pcb)'
         if dlg.showOpen() == adsk.core.DialogResults.DialogOK: _start_export(dlg.filename,'import',export_options=data)
         return
     if action == 'check': return _refresh(True, desired_layers=desired_layers)
     info = _get_active_pcb_info(); path = info.get('pcb_file')
     if not path: raise ValueError('Import or link a PCB first')
+    if not Path(path).is_file():
+        _publish(_missing_state(path),True); return
     if action == 'use_outline':
         if _ui.activeSelections.count != 1: raise ValueError('Select one board-local outline sketch first')
         sketch=adsk.fusion.Sketch.cast(_ui.activeSelections.item(0).entity)
@@ -1168,7 +1221,7 @@ def _run_action(action, data=None):
         if action == 'rollback':
             msg='Restore the latest PCB snapshot? Current contents will be saved as a recovery copy. Reload the file in KiCad afterward.'
         elif action == 'rebuild':
-            if preview['moved_components'] or preview['outline_changed'] or preview['unsupported'] or preview['conflicts']:
+            if _core()._rebuild_blocked(preview) or preview['conflicts']:
                 raise ValueError('Send or undo Fusion changes before rebuilding')
             msg='Rebuild the complete board geometry from saved KiCad? Previous geometry stays hidden. External joints and projected faces may need reattachment.'
         else:

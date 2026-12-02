@@ -58,7 +58,7 @@ document.addEventListener('visibilitychange',checkTheme);
  <label><input type="checkbox" id="pads" onchange="onLayerToggle()"> Include 3D pads</label>
  <label><input type="checkbox" id="soldermask" onchange="onLayerToggle()"> Include 3D soldermask</label>
 </div>
-<div class="card"><div id="status">Connecting…</div><p id="path"></p><p class="muted" id="last"></p><p id="message"></p><div id="error" role="alert"></div></div>
+<div class="card"><div id="status">Connecting…</div><p id="path"></p><p class="muted" id="last"></p><p id="message"></p><p id="locate" hidden><button class="primary" onclick="send('relocate')">Locate PCB…</button></p><div id="error" role="alert"></div></div>
 <div class="card"><strong>Saved KiCad changes</strong><div id="incoming"></div>
 <button class="primary" id="receive" onclick="apply('update','incoming')">Receive selected changes</button></div>
 <div class="card"><strong>Fusion changes</strong><div id="outgoing"></div>
@@ -149,6 +149,7 @@ function render(data){
  document.getElementById('path').textContent=data.pcb_file||'';
  document.getElementById('last').textContent=data.last_sync?'Last sync: '+new Date(data.last_sync).toLocaleString():'';
  document.getElementById('message').textContent=data.message||'';
+ document.getElementById('locate').hidden=data.status!=='pcb_file_not_found';
  document.getElementById('error').textContent=data.error||'';
  rows('incoming',data.incoming||[],true);rows('outgoing',data.moved_components||[],true);
  rows('conflicts',[...(data.conflicts||[]),...(data.unsupported||[])],false);

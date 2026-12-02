@@ -7,6 +7,7 @@ next to the target `.kicad_pcb` file under `<pcb_dir>/.fusion-sync/`.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
@@ -14,6 +15,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -207,22 +209,49 @@ def _board_lock(pcb):
         finally: fcntl.flock(f, fcntl.LOCK_UN)
 
 
+_state_cache = {}
+_state_lock = threading.Lock()
+
+
+def _state_from_text(text, root=None):
+    root = root or parse(text)
+    if root.kind != 'kicad_pcb': raise ValueError('Expected a KiCad PCB file')
+    general = root.child('general')
+    edges = model.parse_edges(text, root)
+    state = dict(footprints={fp['uuid'] or fp['ref']: fp for fp in model.parse_footprints(text, root)},
+                 edges=edges['edge_primitives'],
+                 thickness_mm=float(general.get('thickness', [1.6])[0]) if general else 1.6)
+    return state, edges['outline_bbox_mm']
+
+
+def _remember_state(sha, state, bbox):
+    # Two entries: the board being worked on, and its previous version during a push.
+    while len(_state_cache) >= 2: _state_cache.pop(next(iter(_state_cache)))
+    _state_cache[sha] = (state, bbox)
+
+
+def _board_parsed(pcb):
+    """Mechanical state and outline bounding box of a saved PCB. Parsing a large board takes
+    seconds, so the result is kept per file content and callers get their own copy."""
+    pcb = Path(pcb)
+    with _state_lock:
+        raw = pcb.read_bytes()
+        key = hashlib.sha256(raw).hexdigest()  # the state depends on the content only, not on where the file is
+        if key not in _state_cache:
+            _remember_state(key, *_state_from_text(raw.decode('utf-8')))
+        return copy.deepcopy(_state_cache[key])
+
+
 def _board_state(pcb):
-    text = pcb.read_text(encoding='utf-8')
-    if parse(text).kind != 'kicad_pcb': raise ValueError('Expected a KiCad PCB file')
-    general = parse(text).child('general')
-    return dict(footprints={fp['uuid'] or fp['ref']: fp for fp in model.parse_footprints(text)},
-                edges=model.parse_edges(text)['edge_primitives'],
-                thickness_mm=float(general.get('thickness', [1.6])[0]) if general else 1.6)
+    return _board_parsed(pcb)[0]
 
 
 def extract_pcb_mechanical_interface(pcb_path):
     pcb_path = Path(pcb_path)
-    b = _board_state(pcb_path)
-    edge = model.parse_edges(pcb_path.read_text())
+    b, bbox = _board_parsed(pcb_path)
     return dict(board_name=pcb_path.stem, pcb_file=str(pcb_path), pcb_sha256=sha256_file(pcb_path),
                 thickness_mm=b['thickness_mm'], edge_primitives=b['edges'],
-                edge_primitives_count=len(b['edges']), outline_bbox_mm=edge['outline_bbox_mm'],
+                edge_primitives_count=len(b['edges']), outline_bbox_mm=bbox,
                 mounting_holes=[dict(fp, position_mm=[fp['x_mm'], fp['y_mm']]) for fp in b['footprints'].values() if fp['is_mounting_hole']],
                 mechanical_components=[fp for fp in b['footprints'].values() if fp['role'] != 'component'])
 
@@ -237,7 +266,10 @@ def _read_link(pcb):
     data = json.loads(p.read_text())
     if data.get('schema_version') != 2:
         raise ValueError('Legacy link baseline: import/link once with this version after checking both applications.')
-    if str(pcb) != data['pcb_file']: raise ValueError('Link belongs to another PCB path')
+    if str(pcb) != data['pcb_file']:
+        # The baseline is found beside the board, so a different folder means the project was moved.
+        if Path(data['pcb_file']).name != pcb.name: raise ValueError('Link belongs to another PCB path')
+        data['pcb_file'] = str(pcb)
     return data
 
 
@@ -357,14 +389,20 @@ def diff_fusion_to_kicad(pcb_file=None, pos_tol_mm=.02, rot_tol_deg=.2, outline_
     for uid in sorted(set(oldfps) | set(fps)):
         old, fp = oldfps.get(uid), fps.get(uid)
         kind = 'added' if not old else 'removed' if not fp else 'geometry' if fp['geometry_sha256'] != old['geometry_sha256'] else 'placement' if _pose_changed(fp, old, pos_tol_mm, rot_tol_deg) else None
-        if kind: incoming.append(dict(uuid=uid, ref=(fp or old)['ref'], kind=kind, old=old, new=fp))
         ob, occ = oldoccs.get(uid), current.get(uid)
+        if kind:
+            item = dict(uuid=uid, ref=(fp or old)['ref'], kind=kind, old=old, new=fp)
+            if kind == 'placement' and not ob and not occ:
+                # Fiducials, test points, logos: nothing exists in Fusion to move, so receiving just accepts it.
+                item.update(no_3d_body=True, reason='placement (no 3D body in Fusion, nothing to move)')
+            incoming.append(item)
         if ob and not occ:
-            unsupported.append(dict(uuid=uid, ref=(fp or old)['ref'], reason='Linked Fusion occurrence is missing; restore it or rebuild after review'))
+            unsupported.append(dict(uuid=uid, ref=(fp or old)['ref'], kind='missing_occurrence',
+                                    reason='Linked Fusion component was deleted; undo that, or rebuild geometry from KiCad'))
         if not ob or not occ or not old: continue
         if not _occ_changed(occ, ob, pos_tol_mm, rot_tol_deg): continue
         if abs(occ['z_mm']-ob['z_mm']) >= pos_tol_mm or occ.get('is_flipped_z') != ob.get('is_flipped_z') or any(abs(occ.get(k,0)-ob.get(k,0)) > .001 for k in ('r02','r12','r20','r21')):
-            unsupported.append(dict(uuid=uid, ref=old['ref'], reason='Z movement, tilt, or side changes cannot be sent to a 2D footprint'))
+            unsupported.append(dict(uuid=uid, ref=old['ref'], kind='non_planar', reason='Z movement, tilt, or side changes cannot be sent to a 2D footprint'))
             continue
         target = _target_fp(old, ob, occ)
         if kind and (kind != 'placement' or _pose_changed(target, fp, pos_tol_mm, rot_tol_deg)):
@@ -388,7 +426,7 @@ def diff_fusion_to_kicad(pcb_file=None, pos_tol_mm=.02, rot_tol_deg=.2, outline_
     if incoming_outline and outgoing_outline and model.edge_signature(board['edges'], outline_tol_mm) != model.edge_signature(fusion_edges, outline_tol_mm):
         conflicts.append(dict(uuid='outline', ref='Board outline', reason='Outline changed in both applications'))
     if outgoing_outline and not fusion_edges:
-        unsupported.append(dict(uuid='outline', ref='Board outline', reason='No closed Fusion outline selected'))
+        unsupported.append(dict(uuid='outline', ref='Board outline', kind='no_outline', reason='No closed Fusion outline selected'))
     status = 'conflict' if conflicts or unsupported else 'both_changed' if incoming and (outgoing or outgoing_outline) else 'kicad_changed' if incoming else 'fusion_changed' if outgoing or outgoing_outline else 'up_to_date'
     summary = [f'Board: {pcb.stem}', f'Status: {status.replace("_", " ")}', f'KiCad changes: {len(incoming)}', f'Fusion placements: {len(outgoing)}', f'Fusion outline changed: {outgoing_outline}']
     summary += [f"KiCad: {i['ref']} ({i.get('reason') or i['kind']})" for i in incoming]
@@ -399,6 +437,13 @@ def diff_fusion_to_kicad(pcb_file=None, pos_tol_mm=.02, rot_tol_deg=.2, outline_
                 moved_components=outgoing, moved_components_count=len(outgoing), conflicts=conflicts, unsupported=unsupported,
                 outline_changed=outgoing_outline, outline=dict(changed=outgoing_outline,new_primitives=fusion_edges),
                 fusion_layers=fusion_layers, summary_text='\n'.join(summary))
+
+
+def _rebuild_blocked(diff):
+    """A rebuild replaces all Fusion geometry, so pending Fusion edits must be sent or undone first.
+    A deleted component is the exception: rebuilding is how it comes back."""
+    return bool(diff['moved_components'] or diff['outline_changed']
+                or any(u.get('kind') != 'missing_occurrence' for u in diff['unsupported']))
 
 
 def _advance_baseline(pcb, ids, outline=False, all_items=False, thickness=False):
@@ -431,18 +476,19 @@ def _snapshot(pcb, note):
     return entry
 
 
-def _validate_preservation(before, after, changed_ids, outline):
-    a, b = parse(before), parse(after)
+def _validate_preservation(before, after, changed_ids, outline, before_root=None, after_root=None, after_fps=None):
+    a, b = before_root or parse(before), after_root or parse(after)
     def protected(root):
         return [canonical(n) for n in root.children() if n.kind != 'footprint' and not (outline and n.get('layer') == ['Edge.Cuts'])]
     if protected(a) != protected(b): raise ValueError('Unexpected change outside requested mechanical items')
-    before_fps, after_fps = model.parse_footprints(before), model.parse_footprints(after)
+    before_fps, after_fps = model.parse_footprints(before, a), after_fps or model.parse_footprints(after, b)
     if len(before_fps) != len(after_fps): raise ValueError('Footprint count changed during patch')
-    for old, new in zip(before_fps, after_fps):
+    old_nodes, new_nodes = a.children('footprint'), b.children('footprint')
+    for i, (old, new) in enumerate(zip(before_fps, after_fps)):
         if old['geometry_sha256'] != new['geometry_sha256']: raise ValueError('Footprint geometry changed during placement patch')
-        if (old['uuid'] or old['ref']) not in changed_ids and old != new: 
+        if (old['uuid'] or old['ref']) not in changed_ids and old != new:
             # Source spans can shift after earlier edits; compare exact AST instead.
-            if canonical(parse('(kicad_pcb '+before[old['span'][0]:old['span'][1]]+')')) != canonical(parse('(kicad_pcb '+after[new['span'][0]:new['span'][1]]+')')):
+            if canonical(old_nodes[i]) != canonical(new_nodes[i]):
                 raise ValueError('Unselected footprint changed')
 
 
@@ -463,16 +509,22 @@ def push_fusion_to_kicad(pcb_file=None, dry_run=False, include_outline=True, inc
         if any(c['uuid'] in ids for c in diff['unsupported']): return dict(diff, ok=False, error='Unsupported 3D movement must be undone first')
         if dry_run: return dict(diff, dry_run=True, selected_refs=[c['ref'] for c in selected])
         if not selected and not do_outline: return dict(diff, pushed=False, message='No selected Fusion changes to send')
-        before = pcb.read_text(); text = before
-        for c in selected:
-            text, ok = model.patch_footprint(text, c['uuid'], c['ref'], c['new_x_mm'], c['new_y_mm'], c['new_rotation_deg'], c['drot_deg'])
-            if not ok: raise ValueError('Unable to patch '+c['ref'])
+        before = pcb.read_bytes().decode('utf-8'); before_root = parse(before)
+        text, missing = model.patch_footprints(before, [dict(uuid=c['uuid'], ref=c['ref'], x=c['new_x_mm'], y=c['new_y_mm'],
+                                                             rot=c['new_rotation_deg'], drot=c['drot_deg']) for c in selected], before_root)
+        if missing: raise ValueError('Unable to patch '+', '.join(missing))
         if do_outline:
             model.validate_outline(diff['outline']['new_primitives'])
             text = model.replace_edges(text, diff['outline']['new_primitives'])
-        _validate_preservation(before, text, ids, do_outline)
+        after_root = parse(text)
+        after_state, after_bbox = _state_from_text(text, after_root)
+        after_fps = list(after_state['footprints'].values())
+        _validate_preservation(before, text, ids, do_outline, before_root, after_root,
+                               after_fps if len(after_fps) == len(after_root.children('footprint')) else None)
         snap = _snapshot(pcb, note or 'Before Fusion placement/outline push')
         _atomic_write(pcb, text, diff['pcb_sha256'])
+        with _state_lock:  # the written board was just parsed for validation; don't parse it again
+            _remember_state(hashlib.sha256(text.encode('utf-8')).hexdigest(), after_state, after_bbox)
         _advance_baseline(pcb, ids, do_outline)
         return dict(diff, pushed=True, snapshot_file=snap['snapshot_file'], components_updated_count=len(selected), outline_updated=do_outline,
                     message='Saved PCB updated. Reload it in KiCad before editing further; run DRC and repair routing as needed.')
@@ -482,14 +534,20 @@ def rollback_kicad_pcb(pcb_file=None, snapshot_id=None, list_only=False):
     pcb = resolve_pcb_path(pcb_file)
     manifest = get_sync_dir_for_pcb(pcb)/'snapshots/manifest.json'
     entries = [s for s in json.loads(manifest.read_text()) if s['board_name']==pcb.stem] if manifest.exists() else []
+    for s in entries:
+        # Recorded as absolute paths; after the project folder moves, the file is still beside the manifest.
+        if not Path(s['snapshot_file']).is_file():
+            s['snapshot_file'] = str(manifest.parent/Path(s['snapshot_file']).name)
     if list_only: return dict(ok=True, snapshots=list(reversed(entries)))
-    entries = [s for s in entries if snapshot_id is None or snapshot_id == s['snapshot_id'] or snapshot_id == s['snapshot_file']]
+    entries = [s for s in entries if snapshot_id is None or snapshot_id == s['snapshot_id']
+               or Path(str(snapshot_id)).name == Path(s['snapshot_file']).name]
     if not entries: return dict(ok=False, error='Snapshot not found')
     target = entries[-1]
     with _board_lock(pcb):
         current_sha = sha256_file(pcb)
-        content = Path(target['snapshot_file']).read_text()
-        if hashlib.sha256(content.encode()).hexdigest() != target['pre_push_sha256']: raise ValueError('Snapshot checksum mismatch')
+        raw = Path(target['snapshot_file']).read_bytes()
+        if hashlib.sha256(raw).hexdigest() != target['pre_push_sha256']: raise ValueError('Snapshot checksum mismatch')
+        content = raw.decode('utf-8')
         parse(content)
         recovery = _snapshot(pcb, 'Recovery copy before rollback')
         _atomic_write(pcb, content, current_sha)
@@ -631,7 +689,7 @@ def update_from_kicad(pcb_file=None, dry_run=False, refs=None, resolution=None, 
         if structural:
             if not replace_geometry: return dict(diff, ok=False, error='Model and added/deleted footprint changes require an explicit geometry rebuild (--replace-geometry)')
             if refs: return dict(diff, ok=False, error='Geometry rebuild receives the whole board; remove component selection')
-            if diff['moved_components'] or diff['outline_changed'] or diff['unsupported']:
+            if _rebuild_blocked(diff):
                 return dict(diff, ok=False, error='Send or undo Fusion changes before rebuilding geometry')
             layer_base = desired_layers if desired_layers is not None else diff.get('fusion_layers', {})
             extra_opts = dict(include_silkscreen=bool(layer_base.get('include_silkscreen')),
@@ -645,11 +703,13 @@ def update_from_kicad(pcb_file=None, dry_run=False, refs=None, resolution=None, 
             linked = link_fusion_pcb(pcb)
             return dict(linked, updated=True, rebuilt=True, message='Previous geometry retained hidden. Reattach external joints/projections to the new geometry as needed.')
         baseline = _read_link(pcb)
-        changes = []
+        changes, accepted_without_body = [], []
         for i in selected:
             if i['kind'] in ('outline', 'thickness', 'board_layers'):
                 continue
             uid, fp = i['uuid'], i['new']
+            if i.get('no_3d_body'):
+                accepted_without_body.append(i['ref']); continue
             ob = baseline['fusion'].get(uid)
             if not ob: return dict(diff, ok=False, error=i['ref']+' has no linked 3D occurrence; use geometry rebuild')
             r_delta = model.angle(fp['rotation_deg']-i['old']['rotation_deg'])
@@ -675,4 +735,4 @@ def update_from_kicad(pcb_file=None, dry_run=False, refs=None, resolution=None, 
         if sha256_file(pcb) != diff['pcb_sha256']: return dict(ok=False,error='PCB changed while Fusion was updating; baseline retained. Review again.')
         _advance_baseline(pcb, ids-{'outline', 'thickness', 'board_layers'})
         return dict(ok=True, updated=True, outline_updated=bool(substrate),
-                    components_updated_count=len(changes), pcb_file=str(pcb))
+                    components_updated_count=len(changes), accepted_without_3d_body=accepted_without_body, pcb_file=str(pcb))

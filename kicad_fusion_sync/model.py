@@ -59,8 +59,8 @@ def edge_signature(primitives, tolerance=.005):
     return sorted(sig)
 
 
-def parse_edges(text):
-    root = parse(text)
+def parse_edges(text, root=None):
+    root = root or parse(text)
     prims, spans, xs, ys = [], [], [], []
     for n in root.children():
         if not n.kind.startswith('gr_') or n.get('layer') != ['Edge.Cuts']:
@@ -92,15 +92,7 @@ def parse_edges(text):
     return dict(edge_primitives=normalize_edges(prims), block_spans=spans, outline_bbox_mm=bbox)
 
 
-def patch_footprint(text, fp_uuid, ref, new_x, new_y, new_rot, drot_deg):
-    root = parse(text)
-    target = None
-    for n in root.children('footprint'):
-        props = {p.atoms()[1]: p.atoms()[2] for p in n.children('property')}
-        if (fp_uuid and n.get('uuid') == [fp_uuid]) or (not fp_uuid and props.get('Reference') == ref):
-            target = n; break
-    if target is None or target.child('at') is None:
-        return text, False
+def _footprint_edits(target, new_x, new_y, new_rot, drot_deg):
     at = target.child('at')
     edits = [(at.start, at.end, '(at %s %s %s)' % (fmt(new_x), fmt(new_y), fmt(angle(new_rot))))]
     # Child coordinates are local. Only pad/text angles are in the board frame.
@@ -113,12 +105,63 @@ def patch_footprint(text, fp_uuid, ref, new_x, new_y, new_rot, drot_deg):
                 vals = list(map(float, at.atoms()[1:]))
                 old_angle = vals[2] if len(vals) > 2 else 0
                 edits.append((at.start, at.end, '(at %s %s %s)' % (fmt(vals[0]), fmt(vals[1]), fmt(angle(old_angle+drot_deg)))))
-    return patch(text, edits), True
+    return edits
 
 
-def parse_footprints(text):
+def patch_footprints(text, changes, root=None):
+    """Move several footprints with one parse. Each change is a dict with uuid, ref, x, y, rot, drot.
+    Returns the new text and the references that could not be found."""
+    root = root or parse(text)
+    by_uuid, by_ref = {}, {}
+    for n in root.children('footprint'):
+        uid = n.get('uuid')
+        if uid:
+            by_uuid.setdefault(uid[0], n)
+        for p in n.children('property'):
+            atoms = p.atoms()
+            if len(atoms) > 2 and atoms[1] == 'Reference':
+                by_ref.setdefault(atoms[2], n)
+                break
+    edits, missing = [], []
+    for c in changes:
+        target = by_uuid.get(c['uuid']) if c.get('uuid') else by_ref.get(c['ref'])
+        if target is None or target.child('at') is None:
+            missing.append(c['ref'])
+            continue
+        edits.extend(_footprint_edits(target, c['x'], c['y'], c['rot'], c['drot']))
+    return patch(text, edits), missing
+
+
+def patch_footprint(text, fp_uuid, ref, new_x, new_y, new_rot, drot_deg):
+    text, missing = patch_footprints(text, [dict(uuid=fp_uuid, ref=ref, x=new_x, y=new_y, rot=new_rot, drot=drot_deg)])
+    return text, not missing
+
+
+def _fingerprint(n, rot):
+    """Hash of everything in a footprint except where it sits: its own position is zeroed and the
+    board-frame pad/text angles are turned back by the footprint rotation."""
+    drot = -rot if rot else 360
+    turn = abs(drot) > 1e-8
+    values, own_at = [], n.child('at')
+    placed = own_at is not None
+    for v in n.values:
+        if not isinstance(v, Node):
+            values.append(v)
+        elif v is own_at:
+            values.append(['at', '0', '0', '0'])
+        elif placed and turn and v.kind in ('pad', 'property', 'fp_text') and v.child('at'):
+            at = v.child('at')
+            vals = list(map(float, at.atoms()[1:]))
+            new_at = ['at', fmt(vals[0]), fmt(vals[1]), fmt(angle((vals[2] if len(vals) > 2 else 0)+drot))]
+            values.append([new_at if c is at else canonical(c) if isinstance(c, Node) else c for c in v.values])
+        else:
+            values.append(canonical(v))
+    return hashlib.sha256(json.dumps(['kicad_pcb', values], sort_keys=True).encode()).hexdigest()
+
+
+def parse_footprints(text, root=None):
     fps = []
-    for n in parse(text).children('footprint'):
+    for n in (root or parse(text)).children('footprint'):
         props = {p.atoms()[1]: p.atoms()[2] for p in n.children('property')}
         at = list(map(float, n.get('at', [0, 0, 0])))
         x, y = at[:2]; rot = at[2] if len(at) > 2 else 0
@@ -139,11 +182,7 @@ def parse_footprints(text):
         mh = 'mountinghole' in name.lower() or ref.upper().startswith(('MH', 'MTG')) or (ref.startswith('H') and bool(drills))
         role = 'mounting_hole' if mh else ('connector' if ref.startswith(('J', 'P')) else 'component')
         r = math.radians(rot); s = -1 if layer.startswith('B.') else 1
-        block = text[n.start:n.end]
-        # Normalize board-frame placement before fingerprinting geometry/properties.
-        standalone = '(kicad_pcb ' + block + ')'
-        normalized, _ = patch_footprint(standalone, uid, ref, 0, 0, 0, -rot if rot else 360)
-        fingerprint = hashlib.sha256(json.dumps(canonical(parse(normalized)), sort_keys=True).encode()).hexdigest()
+        fingerprint = _fingerprint(n, rot)
         fps.append(dict(ref=ref, uuid=uid, footprint=name, value=props.get('Value', ''),
                         layer=layer, side='bottom' if s < 0 else 'top', x_mm=x, y_mm=y, rotation_deg=rot,
                         model_offset_xyz_mm=off, model_rotate_xyz_deg=mrot,
@@ -174,23 +213,34 @@ def replace_edges(text, primitives):
         content = ' '.join('(%s %s %s)' % (k, fmt(v[0]), fmt(v[1])) for k, v in coords)
         blocks.append('\n\t(%s %s (stroke (width 0.1) (type default)) (layer "Edge.Cuts") (uuid %s))' % (t, content, quote(p.get('uuid') or uuid.uuid4())))
     root = parse(text)
-    spans = parse_edges(text)['block_spans']
+    spans = parse_edges(text, root)['block_spans']
     edits = [(s, e, '') for s, e in spans]
     edits.append((root.end-1, root.end-1, ''.join(blocks)+'\n'))
     return patch(text, edits)
 
 
-def validate_outline(primitives):
-    """Reject open/branched loops and degenerate edges; KiCad DRC remains authoritative."""
-    degrees = {}
+def validate_outline(primitives, tolerance=.01):
+    """Reject open/branched loops and degenerate edges; KiCad DRC remains authoritative.
+    Ends closer than the tolerance count as joined: real boards carry micron-sized gaps that KiCad accepts."""
+    points, counts, grid = [], [], {}
+    def join(pt):
+        x, y = float(pt[0]), float(pt[1])
+        cx, cy = math.floor(x/tolerance), math.floor(y/tolerance)
+        for i in (j for dx in (-1, 0, 1) for dy in (-1, 0, 1) for j in grid.get((cx+dx, cy+dy), ())):
+            if math.dist((x, y), points[i]) <= tolerance:
+                counts[i] += 1
+                return
+        grid.setdefault((cx, cy), []).append(len(points))
+        points.append((x, y)); counts.append(1)
     for p in normalize_edges(primitives):
         if p['type'] == 'gr_circle':
             if p['radius_mm'] <= 0: raise ValueError('Invalid circle radius')
             continue
         a, b = p['start_mm'], p['end_mm']
         if math.dist(a, b) < .001: raise ValueError('Zero-length outline edge')
-        for pt in (a, b):
-            key = tuple(round(float(v), 3) for v in pt)
-            degrees[key] = degrees.get(key, 0)+1
-    if any(v != 2 for v in degrees.values()):
-        raise ValueError('Outline contains open or branched loops; close the sketch before pushing')
+        if math.dist(a, b) <= tolerance: continue  # a sliver bridging a gap; its neighbours meet within tolerance
+        join(a); join(b)
+    loose = [pt for pt, n in zip(points, counts) if n != 2]
+    if loose:
+        raise ValueError('Outline is not closed: %d loose or branching end(s), the first near X %s, Y %s mm'
+                         % (len(loose), fmt(round(loose[0][0], 3)), fmt(round(loose[0][1], 3))))

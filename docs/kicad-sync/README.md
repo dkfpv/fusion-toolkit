@@ -46,7 +46,7 @@ Place `--json` before the subcommand for structured output. `watch` runs in the 
 
 ## Recovery and migration
 
-Artifacts live beside the PCB under `.fusion-sync/`, namespaced by the PCB stem. Schema 2 baselines store all footprint mechanical state and the actual Fusion state, rather than only a file hash. Legacy links require one explicit import/link after checking both sides. Existing baselines are never silently upgraded by a diff/push.
+Artifacts live beside the PCB under `.fusion-sync/`, namespaced by the PCB stem. If you move the project folder, move `.fusion-sync/` with it; the panel then reports **pcb file not found** and **Locate PCB…** points the Fusion document at the new location. Renaming the `.kicad_pcb` file itself is not supported yet. Schema 2 baselines store all footprint mechanical state and the actual Fusion state, rather than only a file hash. Legacy links require one explicit import/link after checking both sides. Existing baselines are never silently upgraded by a diff/push.
 
 Every push creates a checksum-verified snapshot before an atomic PCB replacement. Concurrent bridge operations use a per-board lock; the file checksum is checked immediately before replacement. Rollback saves a recovery snapshot of the current PCB first and does not pretend to update Fusion. Partial send/receive operations advance only the accepted items in the baseline, so other pending changes remain visible.
 
@@ -56,14 +56,15 @@ The bridge only listens on `127.0.0.1:18766`. It does not upload designs or save
 
 - One active linked PCB instance per Fusion document. Multiple PCBs can use separate documents; no multi-board dashboard yet.
 - Mechanical co-design only: X/Y placement, in-plane rotation, outline, and mounting markers. No routing, nets, schematic editing, rigid-flex folding, or automatic clearance/DRC repair.
-- Z, tilt, and side changes are reported as unsupported. Missing linked occurrences require recovery/rebuild, not an automatic PCB deletion.
+- Z, tilt, and side changes are reported as unsupported and must be undone. A linked component deleted in Fusion is never deleted from the PCB: undo the deletion, or use **Rebuild geometry from KiCad** to bring it back.
+- Footprints with no 3D body in Fusion (fiducials, test points, logos) are listed when they move in KiCad; receiving them only records the new position, since there is nothing to move.
 - Initial 3D matching requires a unique model-name/position match before UUID tagging. Ambiguous or missing models stay unlinked. Several models per footprint are not supported for incremental placement; use a full geometry rebuild.
 - Rebuilds preserve the board transform, but create new geometry identities. Existing joints, projected faces, and other external references are not automatically transferred. Outline-only receives retain the component occurrences but replace board faces, so references to those faces may need reattachment. The old assembly remains hidden for reference/recovery.
 - Circle markers do not support changing drill diameter or creating a new KiCad mounting-hole footprint. True Edge.Cuts cutouts can be changed through the outline sketch.
 - When the outline is read from the board solid (no outline sketch), round holes and oval slots count as outline only if KiCad has them on Edge.Cuts at that spot; pin, via and slotted-pad drills are ignored. To move or add a round or slotted cutout from Fusion, use the outline sketch. Cutouts of other shapes drawn on the solid are sent as outline.
 - Saved-file monitoring does not watch referenced 3D-model files or library changes. Force a geometry rebuild after changing those assets.
 - Local edits in KiCad's open editor can overwrite external writes. Save/reload discipline is required until a KiCad IPC companion is implemented.
-- Outline closure validation catches open/branched/zero-length edges; KiCad DRC is still required for self-intersections, clearances, connectivity, and manufacturing checks.
+- Outline closure validation catches open/branched/zero-length edges (ends within 0.01 mm count as joined); KiCad DRC is still required for self-intersections, clearances, connectivity, and manufacturing checks.
 - Full live Fusion verification is separate from the automated tests.
 
 ## Development

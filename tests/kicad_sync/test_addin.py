@@ -271,6 +271,44 @@ class AdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'P3.*Ground to Parent'):
             self.a._apply_placements(dict(board_name='Board',changes=[dict(uuid='p3',ref='P3',kx_mm=20,ky_mm=0,yaw_deg=0)]))
         self.assertEqual(outer.transform2.getCell(0,3),0)
+    def test_import_into_linked_document_is_refused_before_exporting(self):
+        self.a._get_active_pcb_info=lambda:{'pcb_file':'/boards/Board.kicad_pcb'}
+        self.a._ui.createFileDialog=Mock();self.a._start_export=Mock()
+        with self.assertRaisesRegex(ValueError,'already holds Board.kicad_pcb'):self.a._run_action('import')
+        self.a._ui.createFileDialog.assert_not_called();self.a._start_export.assert_not_called()
+    def test_panel_follows_switch_to_unlinked_document(self):
+        self.a._palette_data={'ok':True,'status':'kicad_changed','pcb_file':'/boards/Other.kicad_pcb'}
+        self.a._publish=Mock();self.a._poll_changes()
+        self.assertEqual(self.a._publish.call_args[0][0]['status'],'unlinked')
+    def test_missing_pcb_offers_relocation_instead_of_an_error(self):
+        self.a._get_active_pcb_info=lambda:{'pcb_file':'/gone/Board.kicad_pcb'}
+        self.a._publish=Mock();self.a._poll_changes()
+        self.assertEqual(self.a._publish.call_args[0][0]['status'],'pcb_file_not_found')
+        self.a._publish.reset_mock();self.a._run_action('push',{})
+        self.assertEqual(self.a._publish.call_args[0][0]['status'],'pcb_file_not_found')
+    def test_relocate_repoints_document_and_rejects_other_boards(self):
+        import adsk.core
+        adsk.core.DialogResults=types.SimpleNamespace(DialogOK=0)
+        root=self.design.rootComponent
+        with tempfile.TemporaryDirectory() as td:
+            new=(Path(td)/'Board.kicad_pcb').resolve();new.write_text('x')
+            other=(Path(td)/'Other.kicad_pcb').resolve();other.write_text('x')
+            self.a._import_board(dict(self.payload,pcb_file='/old/Board.kicad_pcb'))
+            part=Occurrence([],'J1');part.component.bRepBodies.append(object());part.attributes.add('KiCadSync','kicad_uuid','u1')
+            root.occurrences[0].childOccurrences.append(part)
+            pick=lambda f:setattr(self.a._ui,'createFileDialog',lambda:types.SimpleNamespace(showOpen=lambda:0,filename=str(f)))
+            pick(other)
+            with self.assertRaisesRegex(ValueError,'linked to Board.kicad_pcb'):self.a._relocate()
+            pick(new)
+            with patch.object(core,'_read_link',side_effect=ValueError('none')):
+                with self.assertRaisesRegex(ValueError,'.fusion-sync'):self.a._relocate()
+            with patch.object(core,'_read_link',return_value={'kicad':{'footprints':{'zzz':{}}}}):
+                with self.assertRaisesRegex(ValueError,'different board'):self.a._relocate()
+            self.assertEqual(self.a._get_active_pcb_info()['pcb_file'],'/old/Board.kicad_pcb')
+            with patch.object(core,'_read_link',return_value={'kicad':{'footprints':{'u1':{}}}}):
+                self.assertEqual(self.a._relocate(),str(new))
+            self.assertEqual(self.a._get_active_pcb_info()['pcb_file'],str(new))
+            self.assertEqual(root.occurrences[0].attributes.itemByName('KiCadSync','kicad_pcb_path').value,str(new))
     def test_missing_geometry_does_not_guess_another_container(self):
         self.assertIsNone(self.a._find_pcb_container_occurrence(self.design.rootComponent,'Missing'))
     def test_board_layer_detection_separates_silkscreen_from_substrate(self):
