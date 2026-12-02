@@ -3,6 +3,8 @@ import importlib
 import importlib.util
 import json
 import sys
+import threading
+import time
 import types
 import unittest
 import urllib.request
@@ -71,8 +73,11 @@ class Occurrences(list):
 def fake_adsk():
     core, fusion = types.ModuleType("adsk.core"), types.ModuleType("adsk.fusion")
     for name in ("CustomEventHandler", "HTMLEventHandler", "CommandCreatedEventHandler", "CommandEventHandler",
-                 "DocumentEventHandler"):
+                 "DocumentEventHandler", "ApplicationCommandEventHandler"):
         setattr(core, name, object)
+    core.UserInterfaceThemes = types.SimpleNamespace(
+        ClassicUserInterfaceTheme=0, LightGrayUserInterfaceTheme=1, DarkBlueUserInterfaceTheme=2,
+        DarkGrayUserInterfaceTheme=3, DeviceUserInterfaceTheme=4)
     core.Matrix3D = types.SimpleNamespace(create=lambda: "I")
     core.DialogResults = types.SimpleNamespace(DialogOK=1)
     core.PaletteDockingStates = types.SimpleNamespace(PaletteDockStateRight=2)
@@ -327,6 +332,60 @@ class AddinTests(TempHome):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             urllib.request.urlopen(bad, timeout=5)
         self.assertIn("Browser requests", json.loads(ctx.exception.read())["error"])
+
+    def set_theme(self, value):
+        self.app.preferences.generalPreferences.activeUserInterfaceTheme = value
+
+    def test_theme_changes_reach_the_open_panel(self):
+        themes = sys.modules["adsk.core"].UserInterfaceThemes
+        palette = self.app.userInterface.palettes.itemById.return_value
+        palette.isVisible = True
+        terminated = self.app.userInterface.commandTerminated.add.call_args.args[0]
+        self.set_theme(themes.DarkBlueUserInterfaceTheme)
+        terminated.notify(None)  # e.g. the Preferences dialog closed
+        palette.sendInfoToHTML.assert_called_once_with("theme", "darkblue")
+        terminated.notify(None)  # unchanged: nothing sent
+        palette.sendInfoToHTML.assert_called_once()
+        self.set_theme(themes.LightGrayUserInterfaceTheme)
+        terminated.notify(None)
+        palette.sendInfoToHTML.assert_called_with("theme", "light")
+        self.set_theme(themes.DarkGrayUserInterfaceTheme)
+        self.assertEqual(self.addin._ui_theme(), "dark")
+        self.set_theme(themes.ClassicUserInterfaceTheme)
+        self.assertEqual(self.addin._ui_theme(), "light")
+        self.addin.stop({})
+        self.app.userInterface.commandTerminated.remove.assert_called_once_with(terminated)
+
+    def test_background_check_runs_only_while_the_panel_is_open(self):
+        themes = sys.modules["adsk.core"].UserInterfaceThemes
+        palette = self.app.userInterface.palettes.itemById.return_value
+        self.addin.THEME_CHECK_S = 0.01
+        stop_event = threading.Event()
+        self.addCleanup(stop_event.set)
+        palette.isVisible = False
+        self.addin._sync_theme()
+        self.assertFalse(self.addin._panel_open)
+        threading.Thread(target=self.addin._theme_loop, args=(stop_event,), daemon=True).start()
+        time.sleep(0.1)
+        palette.sendInfoToHTML.assert_not_called()  # closed panel: the loop does nothing
+        palette.isVisible = True
+        self.addin._panel_open = True  # what opening the panel does
+        self.set_theme(themes.DarkBlueUserInterfaceTheme)  # e.g. macOS switched to dark
+        for _ in range(100):
+            if palette.sendInfoToHTML.called:
+                break
+            time.sleep(0.01)
+        palette.sendInfoToHTML.assert_called_with("theme", "darkblue")
+
+    def test_bridge_reports_the_theme(self):
+        themes = sys.modules["adsk.core"].UserInterfaceThemes
+        self.set_theme(themes.DarkBlueUserInterfaceTheme)
+        self.app.userInterface.palettes.itemById.return_value.isVisible = False
+        port = self.addin._server.server_address[1]
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/", data=b'{"action":"theme"}',
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            self.assertEqual(json.loads(r.read()), {"ok": True, "theme": "darkblue", "panel_open": False})
 
 
 if __name__ == "__main__":

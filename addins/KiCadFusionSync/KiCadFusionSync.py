@@ -33,6 +33,11 @@ _palette_data = {"ok": True, "status": "unlinked", "message": "Import a PCB or e
 _last_notification = {}
 _last_watch_signature = None
 _busy = False
+# Fusion has no "theme changed" event: re-check after every command (closing Preferences is one) and, while the
+# panel is open, on the 2-second watch loop (Fusion can follow the Mac's light/dark setting by itself).
+_theme_sent = None    # the theme the panel was last given
+_panel_open = False
+_command_terminated = None
 
 
 # Fusion attribute group used to tag linked occurrences, sketches and containers.
@@ -117,6 +122,7 @@ def _execute_on_main_thread(req):
         return dict(ok=True, connected=True, bridge="KiCadFusionSync", protocol_version=2,
                     active_document=_app.activeDocument.name if _app.activeDocument else None,
                     version="2.0.0", fusion_version=_app.version)
+    if cmd == "theme": return _sync_theme()
     if cmd == "poll":
         _poll_pending.clear()
         _poll_changes()
@@ -952,8 +958,26 @@ def _ui_theme():
         return "light"
 
 
+def _sync_theme():
+    """Main thread: give the open panel Fusion's theme if it changed. Returns the theme and whether it's open."""
+    global _theme_sent, _panel_open
+    palette = _ui.palettes.itemById(PALETTE_ID) if _ui else None
+    _panel_open = bool(palette and palette.isVisible)
+    theme = _ui_theme()
+    if _panel_open and theme != _theme_sent:
+        _theme_sent = theme
+        palette.sendInfoToHTML('theme', theme)
+    return dict(ok=True, theme=theme, panel_open=_panel_open)
+
+
+class _CommandTerminated(adsk.core.ApplicationCommandEventHandler):
+    def notify(self, args):
+        try: _sync_theme()
+        except Exception: pass
+
+
 def _publish(data, visible=False):
-    global _palette_data
+    global _palette_data, _theme_sent, _panel_open
     _palette_data = data
     palette = _ui.palettes.itemById(PALETTE_ID)
     if not palette and visible:
@@ -962,8 +986,9 @@ def _publish(data, visible=False):
         palette.dockingState = adsk.core.PaletteDockingStates.PaletteDockStateRight
         handler = _PaletteHandler(); palette.incomingFromHTML.add(handler); _ui_handlers.append(handler)
     if palette:
-        if visible: palette.isVisible = True
-        palette.sendInfoToHTML('state',json.dumps(dict(data,theme=_ui_theme())))
+        if visible: palette.isVisible = True; _panel_open = True
+        _theme_sent = _ui_theme()
+        palette.sendInfoToHTML('state',json.dumps(dict(data,theme=_theme_sent)))
 
 
 def _refresh(visible=False, desired_layers=None):
@@ -1014,6 +1039,8 @@ def _watch_loop():
         if not _poll_pending.is_set():
             _poll_pending.set()
             _enqueue(dict(command='poll'))
+        if _panel_open:
+            _enqueue(dict(command='theme'))
 
 
 def _start_export(path, mode, expected_sha=None, receive_options=None, export_options=None):
@@ -1266,7 +1293,7 @@ def _cleanup_previous_instances(context):
 
 
 def run(context):
-    global _app,_ui,_custom_event,_event_handler,_server,_server_thread,_watch_thread
+    global _app,_ui,_custom_event,_event_handler,_server,_server_thread,_watch_thread,_command_terminated
     try:
         _app=adsk.core.Application.get(); _ui=_app.userInterface
         _cleanup_previous_instances(context)
@@ -1278,6 +1305,7 @@ def run(context):
         _stop_event.clear(); _poll_pending.clear()
         _event_handler=_BridgeEventHandler(); _custom_event=_app.registerCustomEvent(CUSTOM_EVENT_ID)
         _custom_event.add(_event_handler); _register_ui_buttons()
+        _command_terminated=_CommandTerminated(); _ui.commandTerminated.add(_command_terminated)
         _server=HTTPServer((HOST,PORT),_HTTPHandler)
         _server_thread=threading.Thread(target=_server.serve_forever,daemon=True); _server_thread.start()
         _watch_thread=threading.Thread(target=_watch_loop,daemon=True); _watch_thread.start()
@@ -1286,8 +1314,12 @@ def run(context):
 
 
 def stop(context):
-    global _server,_custom_event
+    global _server,_custom_event,_command_terminated
     _stop_event.set()
+    if _command_terminated and _ui:
+        try: _ui.commandTerminated.remove(_command_terminated)
+        except Exception: pass
+        _command_terminated=None
     if _watch_thread: _watch_thread.join(timeout=3)
     if _server:
         _server.shutdown(); _server.server_close(); _server=None

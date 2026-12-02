@@ -71,9 +71,10 @@ class System:
 
     def quit_fusion(self) -> None:
         if sys.platform == "darwin":
-            # A normal quit: Fusion asks about unsaved designs itself, nothing is discarded silently.
-            subprocess.run(["osascript", "-e", f'tell application id "{MAC_BUNDLE_ID}" to quit'],
-                           capture_output=True, timeout=30)
+            # A normal quit: Fusion asks about unsaved designs itself, nothing is discarded silently. Don't wait
+            # for Fusion's answer: it only comes once every question Fusion asks has been answered.
+            script = f'ignoring application responses\ntell application id "{MAC_BUNDLE_ID}" to quit\nend ignoring'
+            subprocess.run(["osascript", "-e", script], capture_output=True, timeout=30)
         elif sys.platform == "win32":
             subprocess.run(["taskkill", "/IM", "Fusion360.exe"], capture_output=True)  # no /F: asks to save
         else:
@@ -212,13 +213,16 @@ def relaunch(system: System, force: bool = False, timeout: float = 300, say=prin
         say("Quitting Fusion…")
         system.quit_fusion()
         asked = False
+        started = system.clock()
 
         def gone() -> bool:
             nonlocal asked
-            if not asked and unsaved and system.fusion_running():
-                say("Fusion is asking whether to save your designs: answer it there.")
+            running = system.fusion_running()
+            if running and not asked and (unsaved or system.clock() - started >= 10):
+                say("Fusion is asking whether to save your designs: answer it there." if unsaved else
+                    "Fusion hasn't quit yet: it's probably showing a question (such as saving a design). Answer it there.")
                 asked = True
-            return not system.fusion_running()
+            return not running
         if not _wait(system, gone, 180, 1):
             return {"ok": False, "error": "Fusion didn't quit (is a dialog open in Fusion?). Nothing was relaunched."}
     say("Starting Fusion…")

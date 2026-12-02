@@ -60,12 +60,13 @@ class Occurrences(Items):
 
 class AdapterTests(unittest.TestCase):
     def setUp(self):
-        handlers=('CommandCreatedEventHandler','CommandEventHandler','CustomEventHandler','HTMLEventHandler')
+        handlers=('CommandCreatedEventHandler','CommandEventHandler','CustomEventHandler','HTMLEventHandler','ApplicationCommandEventHandler')
         sdk=types.ModuleType('adsk'); c=types.ModuleType('adsk.core'); f=types.ModuleType('adsk.fusion')
         for n in handlers:setattr(c,n,object)
         c.Matrix3D=Matrix;c.Point3D=types.SimpleNamespace(create=lambda *v:v);c.Vector3D=c.Point3D
         f.Sketch=object;f.Design=types.SimpleNamespace(cast=lambda x:x)
         f.DesignIntentTypes=types.SimpleNamespace(PartDesignIntentType=1,HybridDesignIntentType=3)
+        c.UserInterfaceThemes=types.SimpleNamespace(ClassicUserInterfaceTheme=0,LightGrayUserInterfaceTheme=1,DarkBlueUserInterfaceTheme=2,DarkGrayUserInterfaceTheme=3)
         sdk.core=c;sdk.fusion=f
         mods=patch.dict(sys.modules,{'adsk':sdk,'adsk.core':c,'adsk.fusion':f});mods.start();self.addCleanup(mods.stop)
         file=Path(__file__).parents[2]/'addins/KiCadFusionSync/KiCadFusionSync.py'
@@ -249,5 +250,35 @@ class AdapterTests(unittest.TestCase):
         sub=Occurrence([],'default_PCB (1)')
         self.assertTrue(self.a._is_substrate(sub))
         self.assertFalse(self.a._is_board_layer(sub))
+    def test_theme_changes_reach_the_open_panel(self):
+        themes=sys.modules['adsk.core'].UserInterfaceThemes
+        palette=Mock(isVisible=True)
+        self.a._ui=types.SimpleNamespace(palettes=types.SimpleNamespace(itemById=lambda i:palette))
+        prefs=types.SimpleNamespace(activeUserInterfaceTheme=themes.DarkBlueUserInterfaceTheme)
+        self.a._app.preferences=types.SimpleNamespace(generalPreferences=prefs)
+        self.a._CommandTerminated().notify(None)  # e.g. the Preferences dialog closed
+        palette.sendInfoToHTML.assert_called_once_with('theme','darkblue')
+        self.assertEqual(self.a._execute_on_main_thread(dict(command='theme')),dict(ok=True,theme='darkblue',panel_open=True))
+        palette.sendInfoToHTML.assert_called_once()  # unchanged: nothing sent again
+        prefs.activeUserInterfaceTheme=themes.DarkGrayUserInterfaceTheme
+        self.a._execute_on_main_thread(dict(command='theme'))
+        palette.sendInfoToHTML.assert_called_with('theme','dark')
+        palette.isVisible=False
+        prefs.activeUserInterfaceTheme=themes.LightGrayUserInterfaceTheme
+        self.assertFalse(self.a._sync_theme()['panel_open'])
+        palette.sendInfoToHTML.assert_called_with('theme','dark')  # closed panel: nothing sent
+    def test_watch_loop_checks_the_theme_only_while_the_panel_is_open(self):
+        sent=[]
+        self.a._enqueue=lambda req:sent.append(req['command'])
+        waits=iter([False,False,True])
+        self.a._stop_event=types.SimpleNamespace(wait=lambda s:next(waits))
+        self.a._poll_pending=types.SimpleNamespace(is_set=lambda:True,set=lambda:None)
+        self.a._panel_open=False
+        self.a._watch_loop()
+        self.assertEqual(sent,[])
+        waits=iter([False,True]);self.a._stop_event=types.SimpleNamespace(wait=lambda s:next(waits))
+        self.a._panel_open=True
+        self.a._watch_loop()
+        self.assertEqual(sent,['theme'])
 
 if __name__=='__main__':unittest.main()

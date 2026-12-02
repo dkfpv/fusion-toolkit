@@ -26,6 +26,12 @@ PALETTE_ID = "FusionPartsLibrary_Palette"
 COMMAND_ID = "FusionPartsLibrary_Open"
 _app = _ui = _event = _server = _service = None
 _handlers = []
+# Fusion has no "theme changed" event: re-check after every command (closing Preferences is one) and, while the
+# panel is open, every few seconds (Fusion can follow the Mac's light/dark setting by itself).
+THEME_CHECK_S = 2.5
+_theme_sent = None    # the theme the panel was last given
+_panel_open = False   # the background check only runs while the panel is visible
+_theme_stop = threading.Event()
 _calls = queue.Queue()
 _main_thread = None
 
@@ -64,15 +70,44 @@ def _ui_theme():
         return "light"
 
 
+def _sync_theme():
+    """Main thread: give the open panel Fusion's theme if it changed. Returns the theme and whether it's open."""
+    global _theme_sent, _panel_open
+    palette = _ui.palettes.itemById(PALETTE_ID) if _ui else None
+    _panel_open = bool(palette and palette.isVisible)
+    theme = _ui_theme()
+    if _panel_open and theme != _theme_sent:
+        _theme_sent = theme
+        palette.sendInfoToHTML("theme", theme)
+    return {"ok": True, "theme": theme, "panel_open": _panel_open}
+
+
+def _theme_loop(stop_event):
+    while not stop_event.wait(THEME_CHECK_S):
+        if _panel_open:
+            _calls.put((_sync_theme, None))
+            _app.fireCustomEvent(EVENT_ID, "")
+
+
+class _CommandTerminated(adsk.core.ApplicationCommandEventHandler):
+    def notify(self, args):
+        try:
+            _sync_theme()
+        except Exception:
+            pass
+
+
 class _Host:
     def run_on_main(self, fn):
         return run_on_main(fn)
 
     def publish(self, state):
         def send():
+            global _theme_sent
             palette = _ui.palettes.itemById(PALETTE_ID)
             if palette:
-                palette.sendInfoToHTML("state", json.dumps(dict(state, theme=_ui_theme())))
+                _theme_sent = _ui_theme()
+                palette.sendInfoToHTML("state", json.dumps(dict(state, theme=_theme_sent)))
         if threading.current_thread() is _main_thread:
             send()
         else:
@@ -167,6 +202,7 @@ _document_events = []
 
 
 def _show_palette():
+    global _panel_open
     palette = _ui.palettes.itemById(PALETTE_ID)
     if not palette:
         palette = _ui.palettes.add(PALETTE_ID, "Parts Library",
@@ -177,6 +213,7 @@ def _show_palette():
         _handlers.append(handler)
         palette.dockingState = adsk.core.PaletteDockingStates.PaletteDockStateRight
     palette.isVisible = True
+    _panel_open = True
     _service.refresh_project()
     _Host().publish(_service.state())
 
@@ -231,6 +268,9 @@ class _Bridge(BaseHTTPRequestHandler):
                 raise ValueError("Invalid request size")
             req = json.loads(self.rfile.read(length))
             action = str(req.get("action") or "status")
+            if action == "theme":  # Fusion's theme as the panel sees it (for checks and scripts)
+                self._send(run_on_main(_sync_theme, timeout=30))
+                return
             if action not in ("status", "list", "get", "insert", "open", "cloud", "preview", "bom"):
                 raise ValueError("Action not available over the bridge: " + action)
             self._send(run_on_main(lambda: _service.handle(action, req.get("payload") or {}), timeout=300))
@@ -267,7 +307,7 @@ def _stop_previous_copies(context):
 
 
 def run(context):
-    global _app, _ui, _event, _server, _service, _ops, _main_thread
+    global _app, _ui, _event, _server, _service, _ops, _main_thread, _theme_stop
     try:
         _app = adsk.core.Application.get()
         _ui = _app.userInterface
@@ -300,6 +340,11 @@ def run(context):
             handler = _DocumentChanged()
             event.add(handler)
             _document_events.append((event, handler))
+        handler = _CommandTerminated()
+        _ui.commandTerminated.add(handler)
+        _document_events.append((_ui.commandTerminated, handler))
+        _theme_stop = threading.Event()
+        threading.Thread(target=_theme_loop, args=(_theme_stop,), daemon=True).start()
 
         try:
             _server = ThreadingHTTPServer((HOST, PORT), _Bridge)
@@ -320,6 +365,7 @@ def stop(context):
         except Exception:
             pass
     _document_events.clear()
+    _theme_stop.set()
     if _server:
         _server.shutdown()
         _server.server_close()

@@ -307,7 +307,9 @@ class CliTests(unittest.TestCase):
 
     def test_relaunch_gives_up_when_fusion_does_not_quit(self):
         system = FakeSystem(quits=False)
-        result = cli.relaunch(system, say=lambda m: None)
+        said = []
+        result = cli.relaunch(system, say=said.append)
+        self.assertEqual(sum("probably showing a question" in m for m in said), 1)
         self.assertFalse(result["ok"])
         self.assertIn("didn't quit", result["error"])
         self.assertNotIn("launch", system.log)

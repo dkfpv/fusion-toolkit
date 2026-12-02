@@ -68,8 +68,9 @@ button{background:var(--button)}
 </style>
 <script>
 /* Follow Fusion's light/dark theme. The add-in passes it in the page URL (so the first paint is right), with each
-   state update, and when asked: the panel asks again when it gets focus or the pointer enters it, since Fusion
-   has no "theme changed" event. A browser preview follows the system setting. */
+   state update, and pushes it ('theme' message) as soon as it changes: after any Fusion command such as closing
+   Preferences, and every few seconds while the panel is open. The panel also asks when it gets focus or the
+   pointer enters it. A browser preview follows the system setting. */
 function applyTheme(t){const ok=['light','dark','darkblue'].includes(t);if(ok)document.documentElement.dataset.theme=t;return ok}
 applyTheme(new URLSearchParams(location.search).get('theme'))||applyTheme(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');
 let themeAsked=0;
@@ -259,7 +260,7 @@ $('libChange').onclick=()=>{changing=true;renderLibrary()};$('setupCancel').oncl
 $('useShared').onclick=()=>linkProject('shared');$('chooseFolder').onclick=()=>linkProject('choose');$('newLibrary').onclick=()=>linkProject('new');$('libpath').onclick=e=>{e&&e.preventDefault&&e.preventDefault();send('reveal_library',{library:state.shared_library||state.library})};
 $('libopen').onclick=e=>{e&&e.preventDefault&&e.preventDefault();send('reveal_library',{library:state.library})};
 $('saveSettings').onclick=()=>send('settings',{cloud_project:$('cloudProject').value,browser_mode:$('browserMode').value}).then(r=>r&&status('Settings saved.','done'));
-window.fusionJavaScriptHandler={handle(action,data){try{if(action==='state')render(JSON.parse(data))}catch(e){status(e.message,'failed')}return 'OK'}};
+window.fusionJavaScriptHandler={handle(action,data){try{if(action==='theme')applyTheme(String(data));else if(action==='state')render(JSON.parse(data))}catch(e){status(e.message,'failed')}return 'OK'}};
 // Fusion injects window.adsk after the page has started; wait for it (like the KiCad panel) before giving up.
 (function connect(){
   if(host()){send('state').then(r=>r&&render(r));return}

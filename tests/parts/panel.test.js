@@ -29,7 +29,8 @@ function setup(withHost = true, injectAfterTicks = null, search = '?theme=darkbl
   vm.createContext(ctx); vm.runInContext(script, ctx);
   const render = s => window.fusionJavaScriptHandler.handle('state', JSON.stringify(s));
   const fire = type => (listeners[type] || []).forEach(fn => fn());
-  return {$: id => document.getElementById(id), sent, render, ticks: () => ticks, fire, fusionTheme,
+  const push = (action, data) => window.fusionJavaScriptHandler.handle(action, data);
+  return {$: id => document.getElementById(id), sent, render, ticks: () => ticks, fire, fusionTheme, push,
     theme: () => document.documentElement.dataset.theme};
 }
 
@@ -190,6 +191,9 @@ function setup(withHost = true, injectAfterTicks = null, search = '?theme=darkbl
   await new Promise(r => setImmediate(r));
   assert.equal(themed.theme(), 'dark', 'the panel asks Fusion again when focused');
   assert.equal(themed.sent.filter(m => m.action === 'theme').length, 1);
+  // A 'theme' message pushed by the add-in when Fusion's theme changes.
+  assert.equal(themed.push('theme', 'darkblue'), 'OK');
+  assert.equal(themed.theme(), 'darkblue', 'the add-in can push a new theme at any time');
   themed.fire('mouseenter');
   assert.equal(themed.sent.filter(m => m.action === 'theme').length, 1, 'asks at most once a second');
   console.log('Parts panel: rendering, escaping, search, actions, two-click remove, job state, source hints, source tags, category filter, project libraries, thumbnails, BOM export, late Fusion bridge, browser preview, theme OK');

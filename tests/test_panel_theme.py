@@ -38,13 +38,12 @@ class PanelThemeTests(unittest.TestCase):
             for var in set(re.findall(r"var\((--[\w-]+)\)", rest)):
                 self.assertIn(var + ":", parts(panel)[0], f"{panel.name} uses undefined {var}")
 
-    def test_addins_send_fusions_theme(self):
+    def test_addins_open_the_panel_with_fusions_theme(self):
+        # Behaviour (pushing theme changes) is tested with a fake Fusion in tests/parts and tests/kicad_sync.
         for addin in ADDINS:
             source = addin.read_text()
             self.assertIn("activeUserInterfaceTheme", source, addin.name)
             self.assertIn("?theme=", source, addin.name)
-            self.assertRegex(source, r"theme=_ui_theme\(\)", addin.name)
-            self.assertRegex(source, r"action ?== ?['\"]theme['\"]", addin.name)
 
 
 if __name__ == "__main__":
